@@ -173,6 +173,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: assets
@@ -181,12 +183,13 @@ jobs:
       - name: Wait for the release, then upload studio bundle
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -e
-          for i in $(seq 1 60); do
+          for i in $(seq 1 24); do
             if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then break; fi
             echo "Waiting for release ${{ github.ref_name }} to be created... ($i)"
-            sleep 15
+            sleep 10
           done
           gh release view "${{ github.ref_name }}"
           gh release upload "${{ github.ref_name }}" \
