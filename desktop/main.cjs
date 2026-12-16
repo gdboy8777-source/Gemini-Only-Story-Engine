@@ -168,7 +168,10 @@ function persistApiKey(key) {
 /* ------------------------------------------------------- backend lifecycle */
 
 async function startDatabase() {
-  const EmbeddedPostgres = require("embedded-postgres");
+  // The package is __esModule with a default export — unwrap it for both
+  // require() and import() shapes.
+  const epModule = require("embedded-postgres");
+  const EmbeddedPostgres = epModule.default ?? epModule;
   fs.mkdirSync(PG_DATA, { recursive: true });
   pgPort = await getFreePort();
   pg = new EmbeddedPostgres({
