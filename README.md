@@ -38,6 +38,17 @@ Without a key, generation endpoints return a clear error with setup
 instructions — the app never fabricates success. *Note: free Gemini TTS is
 free through 2026-12-31; billing afterwards is pay-as-you-go.*
 
+### Native Windows desktop app
+
+A standalone desktop build of the full studio (native window, auto-managed
+backend + embedded PostgreSQL, DPAPI-protected API key, Start Menu/Desktop
+shortcuts, uninstaller) is published on the
+[Releases](https://github.com/gdboy8777-source/Gemini-Only-Story-Engine/releases)
+page: `GeminiStoryStudio-Setup-<version>-win-x64.exe`. It is built and
+**verified end-to-end by CI on a clean Windows x64 VM** (install → run →
+uninstall → data preserved) before publishing. See
+[`docs/CHANGELOG.md`](docs/CHANGELOG.md).
+
 ### Production
 
 ```bash

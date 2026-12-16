@@ -4,6 +4,32 @@ All notable changes to the Gemini-Only Story Engine. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are
 calendrical where meaningful.
 
+## [0.2.1] — 2026-12-16 — Native Windows Desktop Application
+
+### Added
+- **GeminiStoryStudio native Windows app** (`desktop/`): the complete upgraded
+  Professional Studio as a standalone desktop application — native window (no
+  browser/localhost/batch files), auto-managed backend + embedded PostgreSQL
+  (UTF-8 cluster), private bundled Node.js runtime.
+- Gemini API key stored with **Windows DPAPI** (Electron safeStorage /
+  CryptProtectData) — survives upgrades and reinstalls; in-app key management
+  (Settings → Windows desktop app card via context-isolated bridge).
+- Inno Setup installer `GeminiStoryStudio-Setup-0.2.1-win-x64.exe` (Desktop +
+  Start Menu shortcuts, uninstaller) + portable ZIP + SHA256 checksums.
+- Per-user data in `%LOCALAPPDATA%\GeminiStoryStudio` (projects, audio, key)
+  preserved across upgrades AND uninstall.
+- `desktop/scripts/assemble.ps1` (build) and `smoke.ps1` (verification): the
+  built installer is tested end-to-end on a clean Windows x64 VM — silent
+  install → run with stripped PATH (no system Node/PG) → DPAPI + embedded DB +
+  engine (Bengali project creation) + window checks → silent uninstall → data
+  preservation. `studio-desktop` workflow publishes only verified artifacts.
+- App self-de-elevates (RELAPUNCH) when launched from an elevated shell —
+  PostgreSQL refuses administrative tokens.
+
+### Fixed
+- Embedded PostgreSQL clusters are created with `--encoding=UTF8` on all
+  platforms (default locale encoding broke Bengali script data).
+
 ## [0.2.0] — 2026-12-16 — Professional Studio Upgrade
 
 ### Added — engine (`src/lib`, 15 modules)
