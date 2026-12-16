@@ -57,18 +57,43 @@ let shuttingDown = false;
 
 /* ------------------------------------------------------------------ utils */
 
-function log(...args) {
-  console.log("[gemini-story-studio]", ...args);
-}
+// The exe directory is a guaranteed-writable diagnostic location, independent
+// of the environment the process was launched with.
+const EXE_DIR = path.dirname(process.execPath);
+const RESULT_FALLBACK = path.join(EXE_DIR, "smoke-result.json");
+const LOG_FILE = path.join(EXE_DIR, "smoke-log.txt");
 
-function writeSmokeResult(obj) {
+function log(...args) {
+  const line = `[gemini-story-studio] ${args.join(" ")}`;
+  console.log(line);
   try {
-    fs.mkdirSync(DATA_ROOT, { recursive: true });
-    fs.writeFileSync(RESULT_FILE, JSON.stringify(obj, null, 2));
+    fs.appendFileSync(LOG_FILE, `${new Date().toISOString()} ${line}\n`);
   } catch {
     /* best effort */
   }
 }
+
+function writeSmokeResult(obj) {
+  for (const file of [RESULT_FILE, RESULT_FALLBACK]) {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(obj, null, 2));
+    } catch {
+      /* best effort */
+    }
+  }
+}
+
+process.on("uncaughtException", (e) => {
+  log("uncaught exception:", String((e && e.stack) || e));
+  if (isSmoke) {
+    writeSmokeResult({ ok: false, error: `uncaught: ${String((e && e.message) || e)}` });
+  }
+  shutdown().then(() => app.exit(1));
+});
+process.on("unhandledRejection", (e) => {
+  log("unhandled rejection:", String(e));
+});
 
 function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -300,6 +325,7 @@ ipcMain.handle("desktop:clearKey", async () => {
 /* ------------------------------------------------------------------- boot */
 
 async function boot() {
+  log("boot: dataRoot =", DATA_ROOT, "| LOCALAPPDATA =", process.env.LOCALAPPDATA || "(unset)", "| exeDir =", EXE_DIR);
   fs.mkdirSync(DATA_ROOT, { recursive: true });
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
 
