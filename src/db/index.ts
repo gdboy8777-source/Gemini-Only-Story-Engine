@@ -49,17 +49,26 @@ function createPool(): Pool {
     return globalForDb.__storyEngineMigrated;
   };
 
-  const origConnect = pool.connect.bind(pool) as unknown as () => Promise<PoolClient>;
-  pool.connect = (async () => {
-    await ensureReady();
-    return origConnect();
-  }) as unknown as typeof pool.connect;
+  // Wrap connect so schema migrations run before the first query. Must
+  // support BOTH pg call styles: promise (drizzle) and callback (pg's own
+  // pool.query internally uses the callback form).
+  const origConnect = Object.getPrototypeOf(pool).connect.bind(pool) as unknown as (
+    cb?: (err: Error | undefined, client: PoolClient, done: () => void) => void,
+  ) => void | Promise<PoolClient>;
 
-  const origQuery = pool.query.bind(pool);
-  pool.query = (async (...args: Parameters<typeof origQuery>) => {
-    await ensureReady();
-    return origQuery(...args);
-  }) as unknown as typeof pool.query;
+  const wrappedConnect = ((cb?: unknown) => {
+    if (typeof cb === "function") {
+      const callback = cb as (err: Error | undefined, client: PoolClient, done: () => void) => void;
+      ensureReady()
+        .then(async () => {
+          origConnect(callback);
+        })
+        .catch((e) => (callback as (e: Error) => void)(e as Error));
+      return;
+    }
+    return ensureReady().then(async () => (await origConnect()) as PoolClient);
+  }) as typeof pool.connect;
+  pool.connect = wrappedConnect;
 
   return pool;
 }

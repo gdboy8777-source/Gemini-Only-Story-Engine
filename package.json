@@ -2,12 +2,12 @@
   "name": "gemini-only-story-engine",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/start-db.mjs && next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node scripts/start-db.mjs && next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/",
+    "test": "node --test tests/*.test.mjs",
     "db:start": "node scripts/start-db.mjs"
   },
   "dependencies": {
