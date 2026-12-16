@@ -392,9 +392,12 @@ async function runSmokeTest() {
     if (safeStorage.decryptString(enc) !== probe) throw new Error("DPAPI round-trip mismatch");
     checks.push("dpapi-roundtrip");
 
-    // 2) Persist + reload a real key file through the production code path.
+    // 2) Persist + reload a real key file through the production code path,
+    //    then restart the backend exactly like the desktop:saveKey IPC does.
     persistApiKey(probe);
     if (loadApiKey() !== probe) throw new Error("stored key did not round-trip");
+    apiKey = loadApiKey();
+    await restartServer();
     checks.push("dpapi-file-persist");
 
     // 3) Backend health.
@@ -415,7 +418,7 @@ async function runSmokeTest() {
           "Karim (laughing while speaking): হাহাহা! তুমি এত ভয় পেয়ে গেলে?",
       },
     });
-    if (created.status !== 200 || !created.json || !created.json.id) {
+    if ((created.status !== 200 && created.status !== 201) || !created.json || !created.json.id) {
       throw new Error(`create project failed: ${created.status}`);
     }
     if (!(created.json.dialogues >= 4)) throw new Error("parser produced too few dialogues");
