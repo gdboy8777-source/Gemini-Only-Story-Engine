@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { btn, Err, input, Ok, Panel } from "../ui";
+import DesktopKeyCard from "./desktop-key-card";
 
 type Props = {
   state: any;
@@ -67,6 +68,7 @@ export default function SettingsPane({ state, refresh, run, busy }: Props) {
 
   return (
     <div className="space-y-6">
+      <DesktopKeyCard />
       <Panel
         title="API & model configuration"
         hint="The API key is read from the server environment (GEMINI_API_KEY) and is never exposed to the browser, exports, or logs. Models are a configurable registry — availability is never assumed permanent."

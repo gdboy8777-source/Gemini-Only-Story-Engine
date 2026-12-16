@@ -1,0 +1,13 @@
+{
+  "name": "gemini-story-studio",
+  "productName": "GeminiStoryStudio",
+  "version": "0.2.1",
+  "private": true,
+  "description": "GeminiStoryStudio — native Windows desktop studio for AI story voice production (character master reels, Bengali-aware alignment, timeline, QC)",
+  "main": "main.cjs",
+  "author": "gdboy8777-source",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "embedded-postgres": "^19.0.0-beta.20"
+  }
+}

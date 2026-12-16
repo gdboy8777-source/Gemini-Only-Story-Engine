@@ -1,0 +1,429 @@
+"use strict";
+/**
+ * GeminiStoryStudio — native Windows desktop shell.
+ *
+ * Responsibilities:
+ *  - boot an embedded PostgreSQL in the per-user data directory (auto-managed);
+ *  - start the bundled GeminiStoryStudio server (Next.js standalone) on a free
+ *    loopback port with a private, bundled Node.js runtime;
+ *  - open the studio directly in a native window (no browser, no manual URL);
+ *  - store the Gemini API key with Windows DPAPI (Electron safeStorage →
+ *    CryptProtectData, current user) so it survives upgrades and reinstalls;
+ *  - expose key management to the studio UI over a context-isolated bridge;
+ *  - support `--smoke-test` for CI verification of the built installer.
+ *
+ * Data layout (per user, preserved across upgrades and uninstall):
+ *   %LOCALAPPDATA%\GeminiStoryStudio\
+ *     pgdata\            embedded PostgreSQL cluster (projects, voices, jobs…)
+ *     storage\           generated audio and exports
+ *     secrets\api-key.enc  DPAPI-encrypted Gemini API key
+ */
+
+const { app, BrowserWindow, dialog, ipcMain, safeStorage } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
+const net = require("node:net");
+const http = require("node:http");
+const { spawn } = require("node:child_process");
+
+const PRODUCT = "GeminiStoryStudio";
+const isSmoke = process.argv.includes("--smoke-test");
+const isRelaunch = process.argv.includes("--relaunched-unelevated");
+
+const DATA_ROOT =
+  process.env.GSS_DATA_DIR ||
+  path.join(process.env.LOCALAPPDATA || app.getPath("userData"), PRODUCT);
+const PG_DATA = path.join(DATA_ROOT, "pgdata");
+const STORAGE_DIR = path.join(DATA_ROOT, "storage");
+const SECRETS_DIR = path.join(DATA_ROOT, "secrets");
+const KEY_FILE = path.join(SECRETS_DIR, "api-key.enc");
+const RESULT_FILE = path.join(DATA_ROOT, "smoke-result.json");
+
+const SERVER_ENTRY = path.join(__dirname, "server", "server.js");
+const NODE_EXE = path.join(__dirname, "runtime", "node.exe");
+const DB_NAME = "story_engine";
+
+app.setName(PRODUCT);
+app.setAppUserModelId("com.gdboy8777.geministorystudio");
+if (isSmoke) app.disableHardwareAcceleration();
+
+let pg = null;
+let pgPort = 0;
+let serverProc = null;
+let appPort = 0;
+let apiKey = "";
+let mainWindow = null;
+let shuttingDown = false;
+
+/* ------------------------------------------------------------------ utils */
+
+function log(...args) {
+  console.log("[gemini-story-studio]", ...args);
+}
+
+function writeSmokeResult(obj) {
+  try {
+    fs.mkdirSync(DATA_ROOT, { recursive: true });
+    fs.writeFileSync(RESULT_FILE, JSON.stringify(obj, null, 2));
+  } catch {
+    /* best effort */
+  }
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function httpJson(url, { method = "GET", body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, { method, headers: { "Content-Type": "application/json" } }, (res) => {
+      let data = "";
+      res.on("data", (c) => (data += c));
+      res.on("end", () => {
+        let json = null;
+        try {
+          json = JSON.parse(data);
+        } catch {
+          /* non-JSON */
+        }
+        resolve({ status: res.statusCode, json });
+      });
+    });
+    req.on("error", reject);
+    if (body) req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+async function waitForHealth(port, timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await httpJson(`http://127.0.0.1:${port}/api/health`);
+      if (res.status === 200) return true;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+}
+
+/* ------------------------------------------------------------- API key I/O */
+
+function loadApiKey() {
+  try {
+    if (fs.existsSync(KEY_FILE) && safeStorage.isEncryptionAvailable()) {
+      return safeStorage.decryptString(fs.readFileSync(KEY_FILE));
+    }
+  } catch (e) {
+    log("failed to decrypt stored API key:", e.message);
+  }
+  return "";
+}
+
+function persistApiKey(key) {
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error("Windows DPAPI is not available in this session.");
+  }
+  fs.mkdirSync(SECRETS_DIR, { recursive: true });
+  const buf = safeStorage.encryptString(key);
+  const tmp = KEY_FILE + ".tmp";
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, KEY_FILE);
+}
+
+/* ------------------------------------------------------- backend lifecycle */
+
+async function startDatabase() {
+  const EmbeddedPostgres = require("embedded-postgres");
+  fs.mkdirSync(PG_DATA, { recursive: true });
+  pgPort = await getFreePort();
+  pg = new EmbeddedPostgres({
+    databaseDir: PG_DATA,
+    user: "postgres",
+    password: "postgres",
+    port: pgPort,
+    persistent: true,
+    onLog: () => {},
+    onError: () => {},
+  });
+  try {
+    await pg.initialise();
+    log("database cluster initialised");
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    if (/exists but is not empty|already been initialized|already initialized/i.test(msg)) {
+      log("reusing existing database cluster");
+    } else if (/administrative permission|not permitted/i.test(msg) && process.platform === "win32" && !isRelaunch) {
+      relaunchUnelevated();
+    } else {
+      throw e;
+    }
+  }
+  await pg.start();
+  try {
+    await pg.createDatabase(DB_NAME);
+  } catch {
+    /* exists */
+  }
+}
+
+function relaunchUnelevated() {
+  log("running elevated — PostgreSQL refuses administrative tokens; relaunching as a normal user…");
+  const exe = process.execPath;
+  const quoted = `"${exe}" --relaunched-unelevated`;
+  spawn("runas", ["/trustlevel:0x20000", quoted], { detached: true, stdio: "ignore", shell: true }).unref();
+  app.exit(0);
+}
+
+function startServer() {
+  return new Promise((resolve, reject) => {
+    serverProc = spawn(NODE_EXE, [SERVER_ENTRY], {
+      cwd: path.dirname(SERVER_ENTRY),
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        PORT: String(appPort),
+        HOSTNAME: "127.0.0.1",
+        DATABASE_URL: `postgresql://postgres:postgres@127.0.0.1:${pgPort}/${DB_NAME}`,
+        STORY_STORAGE_DIR: STORAGE_DIR,
+        GEMINI_API_KEY: apiKey,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    serverProc.stdout.on("data", (d) => log("server:", String(d).trim()));
+    serverProc.stderr.on("data", (d) => log("server(err):", String(d).trim()));
+    serverProc.on("error", reject);
+    serverProc.on("exit", (code) => {
+      if (!shuttingDown) {
+        log("server exited unexpectedly with code", code);
+      }
+    });
+    resolve();
+  });
+}
+
+async function restartServer() {
+  if (serverProc && !shuttingDown) {
+    await new Promise((resolve) => {
+      serverProc.once("exit", resolve);
+      serverProc.kill();
+      setTimeout(resolve, 3000);
+    });
+  }
+  await startServer();
+  await waitForHealth(appPort, 60_000);
+}
+
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  try {
+    if (serverProc) serverProc.kill();
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (pg) await pg.stop();
+  } catch {
+    /* ignore */
+  }
+}
+
+/* ---------------------------------------------------------------- windows */
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1480,
+    height: 950,
+    minWidth: 1100,
+    minHeight: 680,
+    autoHideMenuBar: true,
+    backgroundColor: "#020617",
+    show: !isSmoke,
+    title: PRODUCT,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  mainWindow.loadURL(`http://127.0.0.1:${appPort}`);
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+  return mainWindow;
+}
+
+/* -------------------------------------------------------------------- IPC */
+
+ipcMain.handle("desktop:keyStatus", () => ({
+  hasKey: Boolean(apiKey),
+  encryptionAvailable: safeStorage.isEncryptionAvailable(),
+  storage: "Windows DPAPI (CryptProtectData — current Windows user)",
+}));
+
+ipcMain.handle("desktop:saveKey", async (_event, key) => {
+  if (typeof key !== "string" || !key.trim() || key.length > 4096) {
+    return { ok: false, error: "Please paste a valid Gemini API key." };
+  }
+  try {
+    persistApiKey(key.trim());
+    apiKey = key.trim();
+    await restartServer();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+});
+
+ipcMain.handle("desktop:clearKey", async () => {
+  try {
+    fs.unlinkSync(KEY_FILE);
+  } catch {
+    /* already gone */
+  }
+  apiKey = "";
+  await restartServer();
+  return { ok: true };
+});
+
+/* ------------------------------------------------------------------- boot */
+
+async function boot() {
+  fs.mkdirSync(DATA_ROOT, { recursive: true });
+  fs.mkdirSync(STORAGE_DIR, { recursive: true });
+
+  apiKey = loadApiKey();
+  appPort = await getFreePort();
+  await startDatabase();
+  await startServer();
+
+  const healthy = await waitForHealth(appPort);
+  if (!healthy) throw new Error(`Studio server failed to start on port ${appPort}.`);
+  log("backend ready on port", appPort, "| key configured:", Boolean(apiKey));
+}
+
+async function runSmokeTest() {
+  const checks = [];
+  try {
+    // 1) DPAPI round-trip (requirement 7).
+    const probe = "smoke-key-12345";
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("DPAPI (safeStorage) unavailable");
+    const enc = safeStorage.encryptString(probe);
+    if (safeStorage.decryptString(enc) !== probe) throw new Error("DPAPI round-trip mismatch");
+    checks.push("dpapi-roundtrip");
+
+    // 2) Persist + reload a real key file through the production code path.
+    persistApiKey(probe);
+    if (loadApiKey() !== probe) throw new Error("stored key did not round-trip");
+    checks.push("dpapi-file-persist");
+
+    // 3) Backend health.
+    const health = await httpJson(`http://127.0.0.1:${appPort}/api/health`);
+    if (health.status !== 200) throw new Error(`health returned ${health.status}`);
+    checks.push("server-health");
+
+    // 4) The complete upgraded engine: create a project from a Bengali sample.
+    const created = await httpJson(`http://127.0.0.1:${appPort}/api/stories`, {
+      method: "POST",
+      body: {
+        title: "Installer smoke test",
+        script:
+          "সেদিন বিকেলে গ্রামের আকাশটা অন্ধকার হয়ে এসেছিল।\n" +
+          "Rahim (curious, whispering): করিম, তুমি এখানে কী করছ?\n" +
+          "Karim: আমি তোমার জন্য অপেক্ষা করছিলাম।\n" +
+          "Rahim (angry): তুমি আমাকে আগে বলোনি কেন?\n" +
+          "Karim (laughing while speaking): হাহাহা! তুমি এত ভয় পেয়ে গেলে?",
+      },
+    });
+    if (created.status !== 200 || !created.json || !created.json.id) {
+      throw new Error(`create project failed: ${created.status}`);
+    }
+    if (!(created.json.dialogues >= 4)) throw new Error("parser produced too few dialogues");
+    checks.push("create-project");
+
+    // 5) Settings + voice profile state reachable (studio backend surface).
+    const settings = await httpJson(`http://127.0.0.1:${appPort}/api/settings`);
+    if (settings.status !== 200 || !settings.json || !settings.json.api) {
+      throw new Error("settings endpoint failed");
+    }
+    if (!settings.json.api.keyConfigured) throw new Error("DPAPI key did not reach the server");
+    checks.push("settings-key-visible");
+
+    // 6) Native window loads the studio directly (no browser).
+    const win = createWindow();
+    await win.loadURL(`http://127.0.0.1:${appPort}`);
+    const title = await win.webContents.executeJavaScript("document.title");
+    if (!/gemini|story/i.test(String(title))) throw new Error(`unexpected window title: ${title}`);
+    const marker = await win.webContents.executeJavaScript("document.body.innerText.length > 200");
+    if (!marker) throw new Error("studio UI did not render");
+    checks.push("window-loaded");
+
+    writeSmokeResult({ ok: true, checks, port: appPort, dataRoot: DATA_ROOT, serverEntry: SERVER_ENTRY });
+    log("SMOKE_OK", checks.join(","));
+    await shutdown();
+    app.exit(0);
+  } catch (e) {
+    writeSmokeResult({ ok: false, error: String((e && e.message) || e), checks, dataRoot: DATA_ROOT });
+    log("SMOKE_FAIL", String((e && e.message) || e));
+    await shutdown();
+    app.exit(1);
+  }
+}
+
+app.whenReady().then(async () => {
+  if (isSmoke) {
+    setTimeout(() => {
+      writeSmokeResult({ ok: false, error: "smoke timeout (300s)" });
+      app.exit(2);
+    }, 300_000).unref();
+  }
+  try {
+    await boot();
+    if (isSmoke) {
+      await runSmokeTest();
+      return;
+    }
+    createWindow();
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    log("boot failed:", msg);
+    if (isSmoke) {
+      writeSmokeResult({ ok: false, error: `boot failed: ${msg}` });
+      await shutdown();
+      app.exit(1);
+    } else {
+      dialog.showErrorBox(
+        PRODUCT,
+        "The studio could not start:\n\n" +
+          msg +
+          "\n\nYour data is kept in:\n" +
+          DATA_ROOT,
+      );
+      await shutdown();
+      app.exit(1);
+    }
+  }
+});
+
+app.on("window-all-closed", async () => {
+  await shutdown();
+  app.quit();
+});
+
+app.on("before-quit", async () => {
+  await shutdown();
+});

@@ -1,0 +1,96 @@
+# Builds the native GeminiStoryStudio Windows desktop application:
+#   Next.js standalone studio + private Node + embedded PostgreSQL + Electron
+#   shell → Inno Setup installer + portable ZIP, then VERIFIES the built
+#   installer end-to-end (silent install → run app → DPAPI/engine/window
+#   checks → silent uninstall → data preservation) before publishing.
+# On `studio-v*` tags the tested artifacts are published to a GitHub Release.
+name: studio-desktop
+
+on:
+  push:
+    branches: [arena/059e9a85-gemini-only-story-engine]
+    tags: ["studio-v*"]
+    paths:
+      - "desktop/**"
+      - "src/**"
+      - "public/**"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.ts"
+      - ".github/workflows/studio-desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-test:
+    name: Build installer & verify on clean Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build GeminiStoryStudio installer + portable ZIP
+        shell: pwsh
+        run: ./desktop/scripts/assemble.ps1 -Version 0.2.1
+
+      - name: Verify the built installer end-to-end (install → run → uninstall)
+        shell: pwsh
+        run: ./desktop/scripts/smoke.ps1 -Installer desktop/dist/installer/GeminiStoryStudio-Setup-0.2.1-win-x64.exe
+
+      - name: Collect release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item desktop/dist/installer/GeminiStoryStudio-Setup-0.2.1-win-x64.exe release-assets/
+          Copy-Item desktop/dist/GeminiStoryStudio-Portable-0.2.1-win-x64.zip release-assets/
+          Copy-Item desktop/dist/SHA256SUMS-0.2.1.txt release-assets/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gemini-story-studio-windows
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/studio-v')
+    needs: [build-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gemini-story-studio-windows
+          path: assets
+
+      - name: Create/update release with tested assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          TAG="${{ github.ref_name }}"
+          NOTES="GeminiStoryStudio ${TAG#studio-} — native Windows desktop studio.
+
+          * Packages the complete upgraded Professional Studio (character Master Voice Reels, Bengali-aware alignment, timeline, QC, regeneration).
+          * Opens as a standalone desktop application — no browser, no localhost, no scripts to run.
+          * Backend + embedded PostgreSQL are managed automatically.
+          * Gemini API key is stored with Windows DPAPI (CryptProtectData) and survives upgrades.
+          * Desktop + Start Menu shortcuts, proper uninstaller; user projects/audio/keys are preserved during upgrades and uninstall.
+          * Verified by CI on a clean Windows x64 VM: silent install → full smoke (DPAPI, embedded DB, engine, window) → silent uninstall → data preserved. No manually installed Node.js or PostgreSQL required."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/* --clobber
+          else
+            gh release create "$TAG" --title "GeminiStoryStudio ${TAG#studio-} — Native Windows Studio" --notes "$NOTES" assets/*
+          fi
+          echo "Release assets:" && gh release view "$TAG" --json assets -q '.assets[] | "\(.name)  \(.size) bytes"'
