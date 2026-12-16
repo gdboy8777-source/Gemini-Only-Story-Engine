@@ -25,6 +25,7 @@ import {
   stories,
   storyProgress,
   voicePreviews,
+  segments as legacySegments,
 } from "@/db/schema";
 import { parseScriptDetailed, nameKey } from "./parser.ts";
 import { planCharacterReel, sectionRequestSpec, sectionCacheKey, buildReelTurns, type VoiceIdentityProfile } from "./reels.ts";
@@ -1003,6 +1004,7 @@ export async function getStoryState(storyId: number) {
   const jobRows = await db.select().from(jobs).where(eq(jobs.storyId, storyId)).orderBy(desc(jobs.createdAt)).limit(50);
   const usageRows = await db.select().from(apiUsage).where(eq(apiUsage.storyId, storyId)).orderBy(desc(apiUsage.createdAt)).limit(50);
   const pronRows = await db.select().from(pronunciations).where(or(isNull(pronunciations.storyId), eq(pronunciations.storyId, storyId)));
+  const legacyRows = await db.select().from(legacySegments).where(eq(legacySegments.storyId, storyId)).orderBy(asc(legacySegments.position));
   const final = await latestFinalFile(storyId);
   const audioCounts = await db
     .select({ type: audioVersions.assetType, count: sql<number>`count(*)::int` })
@@ -1023,6 +1025,7 @@ export async function getStoryState(storyId: number) {
     jobs: jobRows,
     usage: usageRows,
     pronunciations: pronRows,
+    legacySegments: legacyRows,
     final,
     assetCounts: Object.fromEntries(audioCounts.map((r) => [r.type, r.count])),
   };
