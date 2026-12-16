@@ -1,0 +1,62 @@
+name: Release
+
+# Tag a version (e.g. `git tag v0.1.0 && git push origin v0.1.0`) to build, test and publish a GitHub Release.
+# The release is only created if compilation, tests, installer and ZIP generation all succeed.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart("v")
+          $numeric = ($version -split "-")[0]
+          # Versions below 1.0.0 and suffixed versions are marked as pre-releases.
+          $pre = ($version -match "-") -or ($numeric -match "^0\.")
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "numeric=$numeric" >> $env:GITHUB_OUTPUT
+          "prerelease=$($pre.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: Restore
+        run: dotnet restore windows/GeminiStoryEngine.sln
+
+      - name: Build (Release)
+        run: dotnet build windows/GeminiStoryEngine.sln -c Release --no-restore -p:Version=${{ steps.ver.outputs.numeric }}
+
+      - name: Test
+        run: dotnet test windows/GeminiStoryEngine.sln -c Release --no-build
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Publish, installer & portable ZIP
+        shell: pwsh
+        run: ./windows/scripts/build-installer.ps1 -Version ${{ steps.ver.outputs.numeric }} -DisplayVersion ${{ steps.ver.outputs.version }}
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Gemini-Only Story Engine ${{ github.ref_name }}
+          prerelease: ${{ steps.ver.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            windows/artifacts/installer/GeminiOnlyStoryEngine-Setup-${{ steps.ver.outputs.version }}.exe
+            windows/artifacts/GeminiOnlyStoryEngine-Portable-${{ steps.ver.outputs.version }}-win-x64.zip

@@ -1,0 +1,56 @@
+# Secrets / credentials — never commit
+.env
+.env.*
+!.env.example
+*.pfx
+*.snk
+secrets.json
+appsettings.Local.json
+*.token
+*.key
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+npm-debug.log*
+
+# .NET / Visual Studio
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+*.suo
+*.userprefs
+TestResults/
+*.nupkg
+publish/
+artifacts/
+installer-output/
+
+# User data — never commit
+*.db
+*.sqlite
+*.sqlite3
+*.db-shm
+*.db-wal
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+/stories/
+/UserData/
+!windows/tests/**/Fixtures/*.txt
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+
+# Generated audio
+.data/

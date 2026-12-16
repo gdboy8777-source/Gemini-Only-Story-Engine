@@ -1,0 +1,77 @@
+name: Windows Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Build, test & package (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore windows/GeminiStoryEngine.sln
+
+      - name: Build (Release)
+        run: dotnet build windows/GeminiStoryEngine.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test windows/GeminiStoryEngine.sln -c Release --no-build --logger "trx;LogFileName=test-results.trx" --results-directory windows/TestResults
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Publish, installer & portable ZIP
+        shell: pwsh
+        run: ./windows/scripts/build-installer.ps1 -Version 0.1.0 -DisplayVersion "0.1.0-ci.${{ github.run_number }}"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: windows/artifacts/installer/*.exe
+          if-no-files-found: error
+
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable
+          path: windows/artifacts/*.zip
+          if-no-files-found: error
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: windows/TestResults/*.trx
+
+  web:
+    name: Web companion (lint, tests, build)
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/app_db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Engine unit tests
+        run: node --test tests/engine.test.mjs
+      - name: Build
+        run: npm run build
+      - name: Type check
+        run: npx tsc --noEmit
