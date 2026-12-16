@@ -7,6 +7,7 @@ name: windows-release
 on:
   push:
     branches: [arena/059e9a85-gemini-only-story-engine]
+    tags: ["v[0-9]*"]
     paths:
       - "windows/**"
       - "src/**"
@@ -15,6 +16,9 @@ on:
       - "next.config.ts"
       - ".github/workflows/windows-release.yml"
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   desktop-installer:
@@ -159,3 +163,34 @@ jobs:
             GeminiStoryStudio-Portable-0.2.0-win-x64.zip
             SHA256SUMS-studio.txt
           if-no-files-found: error
+
+  # On version tags, attach the portable Web Studio bundle (and checksums) to
+  # the GitHub Release created by release.yml (the repo's release pipeline).
+  attach-to-release:
+    name: Attach studio bundle to release
+    if: github.ref_type == 'tag'
+    needs: [desktop-installer, web-studio-portable]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Wait for the release, then upload studio bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          for i in $(seq 1 60); do
+            if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then break; fi
+            echo "Waiting for release ${{ github.ref_name }} to be created... ($i)"
+            sleep 15
+          done
+          gh release view "${{ github.ref_name }}"
+          gh release upload "${{ github.ref_name }}" \
+            assets/GeminiStoryStudio-Portable-*.zip \
+            assets/SHA256SUMS-*.txt \
+            --clobber
+          echo "Uploaded:" && gh release view "${{ github.ref_name }}" --json assets -q '.assets[].name'
