@@ -186,6 +186,9 @@ async function startDatabase() {
     password: "postgres",
     port: pgPort,
     persistent: true,
+    // Force a UTF-8 cluster — the default locale encoding (e.g. WIN1252)
+    // breaks Bengali script data.
+    initdbFlags: ["--encoding=UTF8", "--locale=C"],
     onLog: (msg) => {
       const text = String(msg).trim();
       if (text) {
