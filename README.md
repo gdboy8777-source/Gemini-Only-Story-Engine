@@ -90,8 +90,8 @@ git tag v0.1.0 && git push origin v0.1.0
 
 | Area | Status |
 |---|---|
-| Core library, tests, desktop app | Implemented — see the latest *Windows Build* workflow run for the real build/test result |
-| Installer + portable ZIP | Built by CI; **not yet verified on a clean Windows machine** |
+| Core library, tests, desktop app | Implemented. CI (Windows Build workflow) compiles the solution and passes the xUnit suite |
+| Installer + portable ZIP | Built by CI; **not yet manually installed/launched on a clean Windows machine** |
 | FFmpeg bundling | Not included (optional, PATH lookup) |
 | Code signing | Not included |
 | Audio quality tuning against live Gemini API | Not yet verified with a real key |
