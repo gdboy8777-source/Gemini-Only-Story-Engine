@@ -180,8 +180,11 @@ async function startDatabase() {
     password: "postgres",
     port: pgPort,
     persistent: true,
-    onLog: () => {},
-    onError: () => {},
+    onLog: (msg) => {
+      const text = String(msg).trim();
+      if (text) log("postgres:", text);
+    },
+    onError: (err) => log("postgres error:", String((err && err.message) || err)),
   });
   try {
     await pg.initialise();
@@ -196,11 +199,16 @@ async function startDatabase() {
       throw e;
     }
   }
-  await pg.start();
+  log("starting postgres on port", pgPort);
+  await pg.start().catch((e) => {
+    throw new Error(`postgres failed to start (see its output above): ${String((e && e.message) || e || "process exited early")}`);
+  });
+  log("postgres started");
   try {
     await pg.createDatabase(DB_NAME);
+    log("database created:", DB_NAME);
   } catch {
-    /* exists */
+    log("database already exists:", DB_NAME);
   }
 }
 
@@ -333,12 +341,17 @@ async function boot() {
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
 
   apiKey = loadApiKey();
+  log("api key loaded:", apiKey ? "yes" : "no");
   appPort = await getFreePort();
+  log("app port:", appPort);
   await startDatabase();
+  log("database ready");
   await startServer();
+  log("server process spawned");
 
   const healthy = await waitForHealth(appPort);
   if (!healthy) throw new Error(`Studio server failed to start on port ${appPort}.`);
+  log("server healthy");
   log("backend ready on port", appPort, "| key configured:", Boolean(apiKey));
 }
 
