@@ -59,11 +59,22 @@ Pop-Location
 # -------------------------------------------------------------- 5. Electron
 if (!$ElectronVersion) {
     Step "Resolving latest stable Electron"
-    $releases = Invoke-RestMethod "https://api.github.com/repos/electron/electron/releases?per_page=40"
-    $stable = $releases | Where-Object { $_.tag_name -match '^v\d+\.\d+\.\d+$' -and -not $_.prerelease } | Select-Object -First 1
-    if (!$stable) { throw "could not resolve an Electron release from the GitHub API" }
-    $ElectronVersion = $stable.tag_name
+    $ver = $null
+    try {
+        $out = @(npm view electron version 2>$null) | Where-Object { $_ -match '^\d+\.\d+\.\d+$' } | Select-Object -Last 1
+        if ($out) { $ver = $out.Trim() }
+    } catch { Warn "npm view failed: $($_.Exception.Message)" }
+    if (!$ver -and $env:GITHUB_TOKEN) {
+        try {
+            $releases = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GITHUB_TOKEN" } "https://api.github.com/repos/electron/electron/releases?per_page=40"
+            $stable = $releases | Where-Object { $_.tag_name -match '^v\d+\.\d+\.\d+$' -and -not $_.prerelease } | Select-Object -First 1
+            if ($stable) { $ver = $stable.tag_name.TrimStart("v") }
+        } catch { Warn "GitHub API failed: $($_.Exception.Message)" }
+    }
+    if (!$ver) { throw "could not resolve an Electron version (npm registry and GitHub API both failed)" }
+    $ElectronVersion = "v$ver"
 }
+Note "Using Electron $ElectronVersion"
 $ev = $ElectronVersion.TrimStart("v")
 Step "Downloading Electron $ElectronVersion (win32-x64)"
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }

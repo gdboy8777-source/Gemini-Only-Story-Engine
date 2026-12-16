@@ -40,6 +40,8 @@ jobs:
 
       - name: Build GeminiStoryStudio installer + portable ZIP
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: ./desktop/scripts/assemble.ps1 -Version 0.2.1
 
       - name: Verify the built installer end-to-end (install → run → uninstall)
