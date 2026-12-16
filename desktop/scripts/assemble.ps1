@@ -74,7 +74,7 @@ if (!$ElectronVersion) {
     if (!$ver) { throw "could not resolve an Electron version (npm registry and GitHub API both failed)" }
     $ElectronVersion = "v$ver"
 }
-Note "Using Electron $ElectronVersion"
+Write-Host "Using Electron $ElectronVersion"
 $ev = $ElectronVersion.TrimStart("v")
 Step "Downloading Electron $ElectronVersion (win32-x64)"
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
