@@ -19,9 +19,11 @@ $desktop = Split-Path -Parent $PSScriptRoot          # .../desktop
 $root = Split-Path -Parent $desktop                  # repo root
 $dist = Join-Path $desktop "dist"
 
-function Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
+$script:CurrentStep = "init"
+function Step($msg) { $script:CurrentStep = $msg; Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
 
 # ---------------------------------------------------------------- 1. web app
+try {
 Step "Building Next.js standalone server (DESKTOP_BUILD=1)"
 Push-Location $root
 if (!(Test-Path "node_modules")) { npm ci; if ($LASTEXITCODE) { throw "npm ci failed" } }
@@ -93,21 +95,23 @@ New-Item -ItemType Directory -Force -Path $tools | Out-Null
 Push-Location $tools
 npm init -y | Out-Null
 npm install rcedit --no-save --no-audit --no-fund | Out-Null
-node -e @"
-const rcedit = require('rcedit');
-rcedit(process.argv[1], {
-  icon: process.argv[2],
-  'version-string': {
-    ProductName: 'GeminiStoryStudio',
-    FileDescription: 'GeminiStoryStudio — AI Story Voice Production Studio',
-    CompanyName: 'gdboy8777-source',
-    LegalCopyright: 'gdboy8777-source',
-    OriginalFilename: 'GeminiStoryStudio.exe'
-  },
-  'file-version': process.argv[3] + '.0',
-  'product-version': process.argv[3] + '.0'
-}).then(() => console.log('rcedit ok')).catch((e) => { console.error(e); process.exit(1); });
-"@ $exe (Join-Path $desktop "build/icon.ico") $Version
+$patch = Join-Path $tools "patch.cjs"
+@(
+  "const rcedit = require('rcedit');"
+  "rcedit(process.argv[2], {"
+  "  icon: process.argv[3],"
+  "  'version-string': {"
+  "    ProductName: 'GeminiStoryStudio',"
+  "    FileDescription: 'GeminiStoryStudio - AI Story Voice Production Studio',"
+  "    CompanyName: 'gdboy8777-source',"
+  "    LegalCopyright: 'gdboy8777-source',"
+  "    OriginalFilename: 'GeminiStoryStudio.exe'"
+  "  },"
+  "  'file-version': process.argv[4] + '.0',"
+  "  'product-version': process.argv[4] + '.0'"
+  "}).then(() => console.log('rcedit ok')).catch((e) => { console.error(e); process.exit(1); });"
+) | Set-Content $patch
+node $patch $patch $exe (Join-Path $desktop "build/icon.ico") $Version
 if ($LASTEXITCODE) { throw "rcedit failed" }
 Pop-Location
 
@@ -144,3 +148,9 @@ $sums = Join-Path $dist "SHA256SUMS-$Version.txt"
 
 Write-Host "`nDone." -ForegroundColor Green
 Get-ChildItem $dist, (Join-Path $dist "installer") -File -ErrorAction SilentlyContinue | ForEach-Object { Write-Host " - $($_.FullName)" }
+} catch {
+  $msg = "$($_.Exception.Message)".Replace("`n", " ").Replace("`r", "")
+  Write-Host "::error::ASSEMBLE FAILED at step [$($script:CurrentStep)]: $msg"
+  Write-Host "ASSEMBLE FAILED at step [$($script:CurrentStep)]: $msg"
+  throw
+}
