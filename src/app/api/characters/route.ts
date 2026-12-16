@@ -1,7 +1,7 @@
 import { db } from "@/db";
 import { characters } from "@/db/schema";
 import { asc } from "drizzle-orm";
-import { GEMINI_VOICES } from "@/lib/voices";
+import { isAcceptableVoiceId } from "@/lib/voices";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,7 @@ export async function POST(req: Request) {
   if (!name || name.length > 80) {
     return Response.json({ error: "Name is required (max 80 chars)." }, { status: 400 });
   }
-  if (!(GEMINI_VOICES as readonly string[]).includes(voice)) {
+  if (!isAcceptableVoiceId(voice)) {
     return Response.json({ error: "Unknown voice." }, { status: 400 });
   }
   try {

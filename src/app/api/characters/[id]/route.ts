@@ -1,7 +1,7 @@
 import { db } from "@/db";
 import { characters } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { GEMINI_VOICES } from "@/lib/voices";
+import { isAcceptableVoiceId } from "@/lib/voices";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +12,7 @@ export async function PUT(req: Request, { params }: Ctx) {
   const body = await req.json().catch(() => null);
   const voice = String(body?.voice ?? "");
   const style = body?.style ? String(body.style).trim() : null;
-  if (!(GEMINI_VOICES as readonly string[]).includes(voice)) {
+  if (!isAcceptableVoiceId(voice)) {
     return Response.json({ error: "Unknown voice." }, { status: 400 });
   }
   const [row] = await db

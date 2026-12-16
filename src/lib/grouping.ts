@@ -1,4 +1,4 @@
-import type { ScriptLine } from "./parser";
+import type { ScriptLine } from "./parser.ts";
 
 export type Group = {
   position: number;
