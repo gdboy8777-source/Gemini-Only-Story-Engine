@@ -57,6 +57,7 @@ $p = Start-Process $Installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", 
 if ($p.ExitCode -ne 0) { Fail "installer exit code $($p.ExitCode)" }
 $exe = Join-Path $appDir "GeminiStoryStudio.exe"
 if (!(Test-Path $exe)) { Fail "GeminiStoryStudio.exe not installed" }
+if (!(Test-Path (Join-Path $appDir "resources/app/package.json"))) { Fail "resources/app/package.json missing — Electron has no app to load" }
 if (!(Test-Path (Join-Path $appDir "resources/app/server/server.js"))) { Fail "bundled studio server missing — this is not the professional studio package" }
 if (!(Test-Path (Join-Path $appDir "resources/app/runtime/node.exe"))) { Fail "bundled Node runtime missing" }
 if (!(Test-Path (Join-Path $appDir "resources/app/node_modules/embedded-postgres"))) { Fail "embedded PostgreSQL missing" }

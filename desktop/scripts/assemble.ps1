@@ -82,6 +82,9 @@ $appRes = Join-Path $unpacked "resources/app"
 New-Item -ItemType Directory -Force -Path $appRes | Out-Null
 Copy-Item (Join-Path $desktop "main.cjs") $appRes
 Copy-Item (Join-Path $desktop "preload.cjs") $appRes
+# package.json tells Electron the app entry point ("main": "main.cjs") —
+# without it Electron has no app to load.
+Copy-Item (Join-Path $desktop "package.json") $appRes
 Copy-Item $server (Join-Path $appRes "server") -Recurse
 Copy-Item $runtime (Join-Path $appRes "runtime") -Recurse
 Copy-Item (Join-Path $desktop "node_modules") (Join-Path $appRes "node_modules") -Recurse
