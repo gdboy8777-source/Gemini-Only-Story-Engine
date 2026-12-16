@@ -167,6 +167,12 @@ function persistApiKey(key) {
 
 /* ------------------------------------------------------- backend lifecycle */
 
+let postgresOutput = "";
+
+function isPostgresAdminRefusal() {
+  return /administrative permission/i.test(postgresOutput);
+}
+
 async function startDatabase() {
   // The package is __esModule with a default export — unwrap it for both
   // require() and import() shapes.
@@ -182,7 +188,10 @@ async function startDatabase() {
     persistent: true,
     onLog: (msg) => {
       const text = String(msg).trim();
-      if (text) log("postgres:", text);
+      if (text) {
+        postgresOutput += text + "\n";
+        log("postgres:", text);
+      }
     },
     onError: (err) => log("postgres error:", String((err && err.message) || err)),
   });
@@ -200,9 +209,18 @@ async function startDatabase() {
     }
   }
   log("starting postgres on port", pgPort);
-  await pg.start().catch((e) => {
+  try {
+    await pg.start();
+  } catch (e) {
+    // PostgreSQL refuses administrative tokens. If the user launched us from
+    // an elevated shell, relaunch ourselves as a normal user (requirement:
+    // automatic backend management on any Windows account).
+    if (isPostgresAdminRefusal() && process.platform === "win32" && !isRelaunch) {
+      relaunchUnelevated();
+      return false;
+    }
     throw new Error(`postgres failed to start (see its output above): ${String((e && e.message) || e || "process exited early")}`);
-  });
+  }
   log("postgres started");
   try {
     await pg.createDatabase(DB_NAME);
@@ -210,14 +228,16 @@ async function startDatabase() {
   } catch {
     log("database already exists:", DB_NAME);
   }
+  return true;
 }
 
 function relaunchUnelevated() {
-  log("running elevated — PostgreSQL refuses administrative tokens; relaunching as a normal user…");
-  const exe = process.execPath;
-  const quoted = `"${exe}" --relaunched-unelevated`;
-  spawn("runas", ["/trustlevel:0x20000", quoted], { detached: true, stdio: "ignore", shell: true }).unref();
-  app.exit(0);
+  log("RELAPUNCH: running elevated — PostgreSQL refuses administrative tokens; relaunching as a normal user…");
+  const quoted = `"${process.execPath}" --relaunched-unelevated${isSmoke ? " --smoke-test" : ""}`;
+  spawn("runas", ["/trustlevel:0x20000", quoted], { detached: true, stdio: "ignore" }).unref();
+  // Give the child a moment, then exit. The relaunched instance writes the
+  // smoke result — do not write one here (it would shadow the real outcome).
+  setTimeout(() => app.exit(0), 1500);
 }
 
 function startServer() {
@@ -344,7 +364,11 @@ async function boot() {
   log("api key loaded:", apiKey ? "yes" : "no");
   appPort = await getFreePort();
   log("app port:", appPort);
-  await startDatabase();
+  const dbStarted = await startDatabase();
+  if (dbStarted === false) {
+    log("relaunching unelevated — parent exiting");
+    return;
+  }
   log("database ready");
   await startServer();
   log("server process spawned");

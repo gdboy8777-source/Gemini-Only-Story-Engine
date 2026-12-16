@@ -96,10 +96,14 @@ $smokeCmd = "$exe --smoke-test"
 Note "Launching installed app — tier 1: scheduled task, least-privilege (RunLevel Limited)"
 $taskCreated = $false
 try {
-    schtasks /create /tn GSSSmoke /tr $smokeCmd /sc once /st 00:00 /rl LIMITED /f | Out-Null
-    if ($LASTEXITCODE -eq 0) {
-        schtasks /run /tn GSSSmoke | Out-Null
+    & schtasks /create /tn GSSSmoke /tr $smokeCmd /sc once /st 00:00 /rl LIMITED /ru "$env:USERDOMAIN\$env:USERNAME" /f | Out-Null
+    $schCreate = $LASTEXITCODE
+    if ($schCreate -eq 0) {
+        & schtasks /run /tn GSSSmoke | Out-Null
         $taskCreated = $true
+        Note "schtasks tier launched (create=$schCreate, run=$LASTEXITCODE)"
+    } else {
+        Warn "schtasks /create failed with exit code $schCreate"
     }
 } catch { Warn "schtasks tier failed: $($_.Exception.Message)" }
 
@@ -108,17 +112,19 @@ $result = Wait-Result 25
 # Launch tier 2: runas SAFER Basic-User token.
 if (!$result -and !(Get-Activity)) {
     Warn "tier 1 produced no activity — trying tier 2: runas /trustlevel:0x20000"
-    if ($taskCreated) { schtasks /end /tn GSSSmoke 2>$null | Out-Null; schtasks /delete /tn GSSSmoke /f 2>$null | Out-Null; $taskCreated = $false }
+    if ($taskCreated) { & schtasks /end /tn GSSSmoke 2>$null | Out-Null; & schtasks /delete /tn GSSSmoke /f 2>$null | Out-Null; $taskCreated = $false }
     try {
-        Start-Process "runas" -ArgumentList "/trustlevel:0x20000 `"$smokeCmd`"" -WindowStyle Hidden | Out-Null
-        Note "launched via runas /trustlevel:0x20000"
+        $runasArg = '"' + $smokeCmd + '"'
+        & runas /trustlevel:0x20000 $runasArg | Out-Null
+        Note "runas /trustlevel invoked (exit=$LASTEXITCODE)"
     } catch { Warn "runas tier failed: $($_.Exception.Message)" }
     $result = Wait-Result 25
 }
 
-# Launch tier 3: direct launch (may be elevated).
+# Launch tier 3: direct launch (likely elevated — the app is expected to
+# detect the admin token and relaunch itself unelevated via its RELAPUNCH path).
 if (!$result -and !(Get-Activity)) {
-    Warn "tier 2 produced no activity — trying tier 3: direct launch"
+    Warn "tier 2 produced no activity — trying tier 3: direct launch (app self-de-elevates via RELAPUNCH)"
     Start-Process $exe -ArgumentList "--smoke-test" -WindowStyle Hidden | Out-Null
     Note "launched directly"
 }
