@@ -94,12 +94,13 @@ if (Test-Path $tools) { Remove-Item $tools -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $tools | Out-Null
 Push-Location $tools
 npm init -y | Out-Null
-npm install rcedit --no-save --no-audit --no-fund | Out-Null
-$patch = Join-Path $tools "patch.cjs"
+npm install rcedit@5 --no-save --no-audit --no-fund | Out-Null
+$patch = Join-Path $tools "patch.mjs"
 @(
-  "const rcedit = require('rcedit');"
-  "rcedit(process.argv[2], {"
-  "  icon: process.argv[3],"
+  "import { rcedit } from 'rcedit';"
+  "const [exe, icon, version] = process.argv.slice(2);"
+  "await rcedit(exe, {"
+  "  icon,"
   "  'version-string': {"
   "    ProductName: 'GeminiStoryStudio',"
   "    FileDescription: 'GeminiStoryStudio - AI Story Voice Production Studio',"
@@ -107,9 +108,10 @@ $patch = Join-Path $tools "patch.cjs"
   "    LegalCopyright: 'gdboy8777-source',"
   "    OriginalFilename: 'GeminiStoryStudio.exe'"
   "  },"
-  "  'file-version': process.argv[4] + '.0',"
-  "  'product-version': process.argv[4] + '.0'"
-  "}).then(() => console.log('rcedit ok')).catch((e) => { console.error(e); process.exit(1); });"
+  "  'file-version': version + '.0',"
+  "  'product-version': version + '.0'"
+  "});"
+  "console.log('rcedit ok');"
 ) | Set-Content $patch
 node $patch $exe (Join-Path $desktop "build/icon.ico") $Version
 if ($LASTEXITCODE) { throw "rcedit failed" }
