@@ -111,7 +111,7 @@ $patch = Join-Path $tools "patch.cjs"
   "  'product-version': process.argv[4] + '.0'"
   "}).then(() => console.log('rcedit ok')).catch((e) => { console.error(e); process.exit(1); });"
 ) | Set-Content $patch
-node $patch $patch $exe (Join-Path $desktop "build/icon.ico") $Version
+node $patch $exe (Join-Path $desktop "build/icon.ico") $Version
 if ($LASTEXITCODE) { throw "rcedit failed" }
 Pop-Location
 
