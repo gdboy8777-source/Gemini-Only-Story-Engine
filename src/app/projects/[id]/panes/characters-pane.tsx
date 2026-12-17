@@ -4,6 +4,7 @@
 
 import { useState } from "react";
 import { Badge, btn, EmptyState, Err, input, Ok, Panel } from "../ui";
+import { GEMINI_VOICES } from "@/lib/voices";
 
 type Props = {
   state: any;
@@ -21,16 +22,11 @@ const PREVIEW_KEYS = [
   { key: "excited", label: "Excited" },
 ];
 
-const BASE_VOICES = [
-  ["Zephyr", "Bright"], ["Puck", "Upbeat"], ["Charon", "Informative"], ["Kore", "Firm"],
-  ["Fenrir", "Excitable"], ["Leda", "Youthful"], ["Orus", "Firm"], ["Aoede", "Breezy"],
-  ["Callirrhoe", "Easy-going"], ["Autonoe", "Bright"], ["Enceladus", "Breathy"], ["Iapetus", "Clear"],
-  ["Umbriel", "Easy-going"], ["Algieba", "Smooth"], ["Despina", "Smooth"], ["Erinome", "Clear"],
-  ["Algenib", "Gravelly"], ["Rasalgethi", "Informative"], ["Laomedeia", "Upbeat"], ["Achernar", "Soft"],
-  ["Alnilam", "Firm"], ["Schedar", "Even"], ["Gacrux", "Mature"], ["Pulcherrima", "Forward"],
-  ["Achird", "Friendly"], ["Zubenelgenubi", "Casual"], ["Vindemiatrix", "Gentle"], ["Sadachbia", "Lively"],
-  ["Sadaltager", "Knowledgeable"], ["Sulafat", "Warm"],
-];
+const BASE_VOICES: [string, string, string][] = GEMINI_VOICES.map((v) => [
+  v.name,
+  v.description,
+  v.gender === "female" ? "Female" : v.gender === "male" ? "Male" : "Neutral",
+]);
 
 export default function CharactersPane({ state, refresh, run, busy }: Props) {
   const [preview, setPreview] = useState<Record<string, string>>({});
@@ -38,6 +34,7 @@ export default function CharactersPane({ state, refresh, run, busy }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [extVoices, setExtVoices] = useState<any[] | null>(null);
   const [extSearch, setExtSearch] = useState("");
+  const [extGender, setExtGender] = useState("");
   const [extBusy, setExtBusy] = useState(false);
   const [extErr, setExtErr] = useState<string | null>(null);
 
@@ -71,7 +68,9 @@ export default function CharactersPane({ state, refresh, run, busy }: Props) {
     setExtBusy(true);
     setExtErr(null);
     try {
-      const res = await fetch(`/api/voices/extended?search=${encodeURIComponent(extSearch)}&pageSize=50`);
+      const params = new URLSearchParams({ search: extSearch, pageSize: "50" });
+      if (extGender) params.set("gender", extGender);
+      const res = await fetch(`/api/voices/extended?${params}`);
       const json = await res.json();
       if (!res.ok) setExtErr(json.error ?? "Fetch failed");
       else setExtVoices(json.voices);
@@ -111,9 +110,9 @@ export default function CharactersPane({ state, refresh, run, busy }: Props) {
                       disabled={c.locked}
                     >
                       <option value="">— assign a voice —</option>
-                      {BASE_VOICES.map(([n, d]) => (
+                      {BASE_VOICES.map(([n, d, g]) => (
                         <option key={n} value={n}>
-                          {n} — {d}
+                          {n} — {d} · {g}
                         </option>
                       ))}
                       {c.voiceId && !BASE_VOICES.some(([n]) => n === c.voiceId) && (
@@ -227,7 +226,7 @@ export default function CharactersPane({ state, refresh, run, busy }: Props) {
 
       <Panel
         title="Extended Voice Library"
-        hint="2,000+ curated voices (languages, accents, personas) plus your account's designed/replicated voices, fetched live via GET /v1beta/voices. Requires the API key."
+        hint="2,000+ curated live voices (languages, accents, personas, gender) plus your account's designed/replicated voices, fetched live via GET /v1beta/voices — the same current list Google AI Studio shows. Requires the API key."
       >
         <div className="flex flex-wrap gap-2">
           <input
@@ -236,8 +235,14 @@ export default function CharactersPane({ state, refresh, run, busy }: Props) {
             placeholder="Search (e.g. Bangla, warm, narrator)"
             className={`${input} w-72`}
           />
+          <select value={extGender} onChange={(e) => setExtGender(e.target.value)} className={`${input} w-40`}>
+            <option value="">Any gender</option>
+            <option value="female">Female</option>
+            <option value="male">Male</option>
+            <option value="neutral">Neutral</option>
+          </select>
           <button onClick={fetchExtended} disabled={extBusy} className={btn.primary}>
-            {extBusy ? "Fetching…" : "Fetch voices"}
+            {extBusy ? "Fetching…" : "Fetch live voices"}
           </button>
         </div>
         <Err error={extErr} />
@@ -245,7 +250,7 @@ export default function CharactersPane({ state, refresh, run, busy }: Props) {
           <div className="mt-3 max-h-80 space-y-1 overflow-auto rounded border border-slate-800 p-2">
             {extVoices.length === 0 && <p className="text-sm text-slate-500">No voices matched.</p>}
             {extVoices.map((v: any) => (
-              <div key={v.id} className="flex items-center justify-between rounded bg-slate-900 px-3 py-2 text-sm">
+              <div key={v.id} className="flex items-center justify-between gap-3 rounded bg-slate-900 px-3 py-2 text-sm">
                 <div>
                   <strong>{v.displayName || v.id}</strong>{" "}
                   <span className="text-xs text-slate-500">
@@ -253,16 +258,24 @@ export default function CharactersPane({ state, refresh, run, busy }: Props) {
                   </span>
                   {v.description && <div className="text-xs text-slate-500">{v.description}</div>}
                 </div>
-                <button
-                  className={btn.subtle}
-                  onClick={() => {
-                    const target = prompt(`Assign ${v.displayName || v.id} to which character?`, state.characters[0]?.name);
-                    const c = state.characters.find((x: any) => x.name === target);
-                    if (c) saveProfile(c.id, { voiceId: v.id || v.displayName, force: true });
-                  }}
-                >
-                  Assign…
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <select
+                    className={`${input} w-44`}
+                    defaultValue=""
+                    onChange={(e) => {
+                      const c = state.characters.find((x: any) => String(x.id) === e.target.value);
+                      if (c) saveProfile(c.id, { voiceId: v.id || v.displayName, force: true });
+                      e.target.value = "";
+                    }}
+                  >
+                    <option value="">Assign to…</option>
+                    {state.characters.map((x: any) => (
+                      <option key={x.id} value={String(x.id)}>
+                        {x.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             ))}
           </div>

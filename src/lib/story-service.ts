@@ -41,7 +41,7 @@ import {
   STORAGE_ROOT,
 } from "./storage.ts";
 import { DEFAULT_SETTINGS, mergeSettings, type AppSettings } from "./settings.ts";
-import { COMPARE_TEXT, PREVIEW_LINES, isAcceptableVoiceId } from "./voices.ts";
+import { COMPARE_TEXT, PREVIEW_LINES, isAcceptableVoiceId, autoPickVoice, DEFAULT_NARRATOR_VOICE } from "./voices.ts";
 import type { TtsRequestSpec } from "./gemini.ts";
 
 // ---------------------------------------------------------------------------
@@ -118,12 +118,22 @@ export async function parseAndSaveScript(storyId: number, script: string): Promi
 
   let created = 0;
   const usedKeys = new Set<string>();
+  // Every new speaker gets a distinct voice out of the box (gender-alternating),
+  // so multi-character stories work end-to-end without manual hunting first.
+  // Auto-assignments are unapproved/unlocked — the user can change them any time.
+  const takenVoices = new Set<string>(existing.map((c) => c.voiceId).filter(Boolean) as string[]);
+  let autoIndex = 0;
   for (const speaker of parsed.speakers) {
     usedKeys.add(speaker.key);
     if (!byKey.has(speaker.key)) {
       let slug = slugify(speaker.name);
       const slugs = new Set(existing.map((c) => c.characterId));
       while (slugs.has(slug)) slug = `${slug}-${created + 2}`;
+      const isNarrator = speaker.name.toLowerCase() === "narrator";
+      const autoVoice = isNarrator
+        ? DEFAULT_NARRATOR_VOICE
+        : autoPickVoice(takenVoices, autoIndex++);
+      takenVoices.add(autoVoice);
       const [row] = await db
         .insert(projectCharacters)
         .values({
@@ -131,7 +141,7 @@ export async function parseAndSaveScript(storyId: number, script: string): Promi
           characterId: slug,
           name: speaker.name,
           description: null,
-          voiceId: speaker.name.toLowerCase() === "narrator" ? "Charon" : null,
+          voiceId: autoVoice,
           modelId: (await getSettings()).ttsModel,
           language: null,
         })
@@ -289,6 +299,7 @@ async function pronunciationsFor(storyId: number) {
  */
 export async function buildStoryReels(storyId: number): Promise<{
   reels: { reelKey: string; character: string; sections: number; reset: number; kept: number }[];
+  autoAssigned: string[];
   skipped: string[];
 }> {
   const appSettings = await getSettings();
@@ -302,15 +313,25 @@ export async function buildStoryReels(storyId: number): Promise<{
 
   const results = [];
   const skipped: string[] = [];
+  const autoAssigned: string[] = [];
+  const takenVoices = new Set<string>(chars.map((c) => c.voiceId).filter(Boolean) as string[]);
+  let autoIndex = 0;
 
   for (const c of chars) {
     const turns = allDialogues.filter((d) => d.characterId === c.id || d.speakerKey === c.name.toLowerCase());
-    if (turns.length === 0) continue;
-    if (!c.voiceId) {
-      skipped.push(c.name);
+    if (turns.length === 0) {
+      skipped.push(`${c.name} (no dialogues)`);
       continue;
     }
-    const profile = toProfile(c);
+    let voiceId = c.voiceId;
+    if (!voiceId) {
+      // Never drop a speaking character: auto-assign a fresh voice and persist it.
+      voiceId = autoPickVoice(takenVoices, autoIndex++);
+      takenVoices.add(voiceId);
+      await db.update(projectCharacters).set({ voiceId }).where(eq(projectCharacters.id, c.id));
+      autoAssigned.push(`${c.name} → ${voiceId}`);
+    }
+    const profile = toProfile({ ...c, voiceId });
     const plan = planCharacterReel(
       turns.map((d) => ({
         dialogueId: d.dialogueId,
@@ -419,7 +440,7 @@ export async function buildStoryReels(storyId: number): Promise<{
     results.push({ reelKey, character: c.name, sections: plan.sections.length, reset, kept });
   }
 
-  return { reels: results, skipped };
+  return { reels: results, autoAssigned, skipped };
 }
 
 // ---------------------------------------------------------------------------

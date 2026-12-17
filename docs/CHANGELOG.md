@@ -4,6 +4,34 @@ All notable changes to the Gemini-Only Story Engine. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are
 calendrical where meaningful.
 
+## [0.2.4] — 2026-12-17 — Every character works + live voice library + shared-memory startup fix
+
+### Fixed
+- **Big multi-character scripts produced audio for only a few characters.**
+  Characters without a manually assigned voice were silently skipped when
+  reel plans were built. Now every speaking character gets a distinct
+  auto-assigned voice at parse time (gender-alternating), reel building never
+  drops a speaking character, and the result report lists exactly which
+  voices were auto-assigned and what (if anything) was skipped.
+- **Startup error "pre-existing shared memory block is still in use."** A
+  force-closed or crashed session could leave postgres.exe worker processes
+  alive that lock the data directory's shared memory. The app now kills
+  leftover database processes belonging to its own install (matched by data
+  directory / bundled runtime — a system-wide PostgreSQL is never touched),
+  retries the start once automatically, and does the same cleanup on exit.
+
+### Added
+- **Gender labels** for all 30 prebuilt Gemini 3.8 TTS voices (Female/Male)
+  shown in every voice picker.
+- **Extended Voice Library improvements**: live `GET /v1beta/voices` fetch
+  (the same current catalog Google AI Studio shows — 2,000+ curated voices
+  with language, accent, gender, pitch), a gender filter (female/male/neutral)
+  and one-click assignment of any library voice to any character via a
+  dropdown (no more typing character names).
+- CI smoke now runs a 5-speaker Bengali script as a regression test and
+  asserts every speaker becomes a character with a voice and gets its own
+  reel (checks `multi-character-voices`, `all-character-reels`).
+
 ## [0.2.3] — 2026-12-17 — Automatic database repair + startup splash
 
 ### Fixed

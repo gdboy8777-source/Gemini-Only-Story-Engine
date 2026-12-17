@@ -321,27 +321,64 @@ function clusterState() {
   }
 }
 
+/**
+ * Kill leftover postgres/postmaster processes that belong to THIS install.
+ *
+ * A force-closed or crashed session can leave postgres.exe worker processes
+ * alive; they keep the data directory's shared memory block locked, so the
+ * next launch fails with "pre-existing shared memory block is still in use".
+ * We only kill processes whose command line points at our data directory or
+ * our bundled runtime — a system-wide PostgreSQL installation is never touched.
+ */
+function killOurPostgresProcesses() {
+  if (process.platform !== "win32") return;
+  const targets = [PG_DATA, __dirname]
+    .map((t) => String(t || "").trim())
+    .filter(Boolean)
+    .map((t) => "'" + t.replace(/'/g, "''") + "'");
+  if (targets.length === 0) return;
+  const script =
+    `$targets = @(${targets.join(",")}); ` +
+    `$procs = Get-CimInstance Win32_Process | Where-Object { ` +
+    `$_.Name -match '^(postgres|postmaster)' -and ` +
+    `($cl = [string]$_.CommandLine) -and ` +
+    `($targets | Where-Object { $cl.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -ge 0 }) }; ` +
+    `foreach ($p in $procs) { Write-Output ("killing " + $p.ProcessId + " " + $p.Name); taskkill /PID $p.ProcessId /F | Out-Null }; ` +
+    `if (-not $procs) { Write-Output "no leftover database processes" }`;
+  try {
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      encoding: "utf8",
+      timeout: 20_000,
+      windowsHide: true,
+    });
+    const out = String((r.stdout || "") + (r.stderr || "")).trim();
+    if (out) log("leftover-process cleanup:", out.replace(/\s*\n\s*/g, " | "));
+  } catch (e) {
+    log("leftover-process cleanup failed:", String((e && e.message) || e));
+  }
+}
+
 function clearStalePidFile() {
   const pidFile = path.join(PG_DATA, "postmaster.pid");
   if (!fs.existsSync(pidFile)) return;
   const pid = parseInt(fs.readFileSync(pidFile, "utf8").split(/\r?\n/)[0], 10);
-  let alive = false;
+  let aliveAsPostgres = false;
   if (Number.isFinite(pid) && pid > 0) {
     try {
-      const r = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/NH"], { encoding: "utf8", timeout: 10_000, windowsHide: true });
+      const r = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/NH", "/FO", "CSV"], { encoding: "utf8", timeout: 10_000, windowsHide: true });
       const out = String(r.stdout || "");
-      alive = /\d{3,}/.test(out) && !/No tasks/i.test(out);
+      aliveAsPostgres = /"[^"]*postgres[^"]*"/i.test(out) || /"postmaster"/i.test(out);
     } catch {
-      alive = true; // cannot tell — keep the file (safe side)
+      aliveAsPostgres = true; // cannot tell — keep the file (safe side)
     }
   }
-  if (alive) {
+  if (aliveAsPostgres) {
     throw new Error(
       `A PostgreSQL instance (pid ${pid}) is already using ${PG_DATA}. ` +
         `Close any other GeminiStoryStudio windows and try again.`,
     );
   }
-  log("removing stale postmaster.pid (pid", pid, "is not running)");
+  log("removing stale postmaster.pid (pid", pid, "is not a running database process)");
   fs.unlinkSync(pidFile);
 }
 
@@ -363,6 +400,7 @@ async function startDatabase() {
   }
 
   fs.mkdirSync(PG_DATA, { recursive: true });
+  killOurPostgresProcesses();
   clearStalePidFile();
   pgPort = await getFreePort();
   pg = new EmbeddedPostgres({
@@ -408,9 +446,33 @@ async function startDatabase() {
     }
   }
   log("starting postgres on port", pgPort);
+  let started = false;
   try {
     await pg.start();
+    started = true;
   } catch (e) {
+    const firstMsg = String((e && e.message) || e);
+    // "pre-existing shared memory block is still in use" = a leftover server
+    // process still holds the data directory. Clean up and retry once.
+    if (/shared memory|already in use/i.test(postgresOutput + "\n" + firstMsg)) {
+      log("postgres start hit a leftover shared-memory block — killing old database processes and retrying once");
+      killOurPostgresProcesses();
+      try {
+        clearStalePidFile();
+      } catch {
+        /* pid file is advisory here */
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+      try {
+        await pg.start();
+        started = true;
+        log("postgres started after cleanup retry");
+      } catch {
+        /* fall through to the shared error path below */
+      }
+    }
+  }
+  if (!started) {
     const exitCode = pg && pg.process ? pg.process.exitCode : null;
     const signalCode = pg && pg.process ? pg.process.signalCode : null;
     log("postgres exited: code =", exitCode, "| signal =", signalCode);
@@ -483,6 +545,12 @@ async function shutdown() {
   }
   try {
     if (pg) await pg.stop();
+  } catch {
+    /* ignore */
+  }
+  // Belt and braces: never leave a database process holding the data directory.
+  try {
+    killOurPostgresProcesses();
   } catch {
     /* ignore */
   }
@@ -650,18 +718,37 @@ async function runSmokeTest() {
       body: {
         title: "Installer smoke test",
         script:
-          "সেদিন বিকেলে গ্রামের আকাশটা অন্ধকার হয়ে এসেছিল।\n" +
+          "সেদিন বিকেলে গ্রামের আকাশটা অন্ধকার হয়ে এসেছিল।\n" +
           "Rahim (curious, whispering): করিম, তুমি এখানে কী করছ?\n" +
           "Karim: আমি তোমার জন্য অপেক্ষা করছিলাম।\n" +
+          "Salam (nervous): আমাকেও ডাকোনি কেন?\n" +
           "Rahim (angry): তুমি আমাকে আগে বলোনি কেন?\n" +
-          "Karim (laughing while speaking): হাহাহা! তুমি এত ভয় পেয়ে গেলে?",
+          "Fatema (shouting): চুপ করো সবাই!\n" +
+          "Karim (laughing while speaking): হাহাহা! তুমি এত ভয়ে পেয়ে গেলে?\n" +
+          "Narrator: এইভাবে সেদিনের বিকেলটা কেটে গেল।",
       },
     });
     if ((created.status !== 200 && created.status !== 201) || !created.json || !created.json.id) {
       throw new Error(`create project failed: ${created.status}`);
     }
-    if (!(created.json.dialogues >= 4)) throw new Error("parser produced too few dialogues");
+    if (!(created.json.dialogues >= 7)) throw new Error("parser produced too few dialogues");
     checks.push("create-project");
+
+    // 4b) EVERY speaker must become a character with a voice (never silently
+    //     dropped), and reel planning must cover every speaking character.
+    const storyId = created.json.id;
+    const state = await httpJson(`http://127.0.0.1:${appPort}/api/stories/${storyId}`);
+    const chars = (state.json && state.json.characters) || [];
+    if (chars.length < 5) throw new Error(`only ${chars.length} characters extracted from a 5-speaker script`);
+    const voiceless = chars.filter((c) => !c.voiceId);
+    if (voiceless.length > 0) {
+      throw new Error(`characters without any voice: ${voiceless.map((c) => c.name).join(", ")}`);
+    }
+    checks.push("multi-character-voices");
+    const planned = await httpJson(`http://127.0.0.1:${appPort}/api/stories/${storyId}/reels`, { method: "POST" });
+    const reelCount = ((planned.json && planned.json.reels) || []).length;
+    if (reelCount < 5) throw new Error(`only ${reelCount} character reels planned for 5 speaking characters`);
+    checks.push("all-character-reels");
 
     // 5) Settings + voice profile state reachable (studio backend surface).
     const settings = await httpJson(`http://127.0.0.1:${appPort}/api/settings`);
@@ -748,7 +835,7 @@ app.whenReady().then(async () => {
           "• Start the app normally (double-click) — do NOT right-click Run as administrator.\n" +
           "• Allow GeminiStoryStudio (and postgres.exe inside it) in Windows Security / antivirus.\n" +
           "• Close any other GeminiStoryStudio windows, then start it again.\n" +
-          "• If this keeps happening, restart Windows and try again.",
+          "• The app already cleans up leftover database processes from earlier sessions — if a shared-memory error still appears, restart Windows and try again.",
       );
       await shutdown();
       app.exit(1);

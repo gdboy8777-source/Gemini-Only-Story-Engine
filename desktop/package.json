@@ -1,7 +1,7 @@
 {
   "name": "gemini-story-studio",
   "productName": "GeminiStoryStudio",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "GeminiStoryStudio — native Windows desktop studio for AI story voice production (character master reels, Bengali-aware alignment, timeline, QC)",
   "main": "main.cjs",

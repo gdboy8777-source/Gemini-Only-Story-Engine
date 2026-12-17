@@ -1,5 +1,5 @@
 ; Inno Setup script — GeminiStoryStudio (native Windows desktop studio).
-; Build with: ISCC.exe /DMyAppVersion=0.2.1 GeminiStoryStudio.iss
+; Build with: ISCC.exe /DMyAppVersion=0.2.4 GeminiStoryStudio.iss
 ; Expects the packaged Electron app in ..\dist\win-unpacked (built by
 ; scripts\assemble.ps1). No API keys or credentials are bundled; the key is
 ; entered in-app and stored with Windows DPAPI.
@@ -9,7 +9,7 @@
 ; preserve user work.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.1"
+  #define MyAppVersion "0.2.4"
 #endif
 
 #define MyAppName "GeminiStoryStudio"

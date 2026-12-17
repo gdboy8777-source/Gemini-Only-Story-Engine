@@ -148,7 +148,7 @@ if ($taskCreated) { schtasks /delete /tn GSSSmoke /f 2>$null | Out-Null }
 
 if (-not $result.ok) { Fail "smoke result NOT ok: $($result.error) | checks: $($result.checks -join ',')" }
 $checks = @($result.checks)
-foreach ($need in @("dpapi-roundtrip", "dpapi-file-persist", "server-health", "create-project", "settings-key-visible", "window-loaded")) {
+foreach ($need in @("dpapi-roundtrip", "dpapi-file-persist", "server-health", "create-project", "multi-character-voices", "all-character-reels", "settings-key-visible", "window-loaded")) {
     if ($checks -notcontains $need) { Fail "smoke check missing: $need" }
 }
 Note "Smoke OK — checks: $($checks -join ', ')"

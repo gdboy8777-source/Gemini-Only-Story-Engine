@@ -84,7 +84,18 @@ export default function GeneratePane({ state, refresh, run, busy, setNotice, set
         )}
         <div className="flex flex-wrap gap-2">
           <button
-            onClick={() => run(() => fetch(`/api/stories/${state.story.id}/reels`, { method: "POST" }), "Reel plans built.")}
+            onClick={async () => {
+              const json = await run(() => fetch(`/api/stories/${state.story.id}/reels`, { method: "POST" }));
+              if (!json) return;
+              const parts = [`Reel plans built: ${json.reels?.length ?? 0} character reel(s).`];
+              if (json.autoAssigned?.length) {
+                parts.push(`Auto-assigned voices: ${json.autoAssigned.join(", ")} — change any of them in Characters & Voices.`);
+              }
+              if (json.skipped?.length) {
+                parts.push(`Skipped: ${json.skipped.join(", ")}.`);
+              }
+              setNotice(parts.join(" "));
+            }}
             disabled={busy}
             className={btn.primary}
           >

@@ -2,7 +2,7 @@
  * Voice catalog, preview lines and Extended Voice Library access.
  *
  * Gemini 3.8 TTS voice options (verified against the API docs, 2026-12):
- *   1. 30 prebuilt studio voices (below)
+ *   1. 30 prebuilt studio voices (below, with gender)
  *   2. Extended Voice Library (GET /v1beta/voices — 2,000+ curated voices)
  *   3. Voice design / remixing / replication (POST /v1beta/voices, voice_… IDs)
  *
@@ -11,39 +11,45 @@
  * API) pin the exact voice ID, model and settings so they never drift silently.
  */
 
-export type PrebuiltVoice = { name: string; description: string };
+export type VoiceGender = "female" | "male" | "neutral";
 
+export type PrebuiltVoice = { name: string; description: string; gender: VoiceGender };
+
+/**
+ * The 30 prebuilt studio voices with their perceived gender presentation
+ * (Google's own labels in the Gemini TTS docs + AI Studio voice picker).
+ */
 export const GEMINI_VOICES: PrebuiltVoice[] = [
-  { name: "Zephyr", description: "Bright" },
-  { name: "Puck", description: "Upbeat" },
-  { name: "Charon", description: "Informative" },
-  { name: "Kore", description: "Firm" },
-  { name: "Fenrir", description: "Excitable" },
-  { name: "Leda", description: "Youthful" },
-  { name: "Orus", description: "Firm" },
-  { name: "Aoede", description: "Breezy" },
-  { name: "Callirrhoe", description: "Easy-going" },
-  { name: "Autonoe", description: "Bright" },
-  { name: "Enceladus", description: "Breathy" },
-  { name: "Iapetus", description: "Clear" },
-  { name: "Umbriel", description: "Easy-going" },
-  { name: "Algieba", description: "Smooth" },
-  { name: "Despina", description: "Smooth" },
-  { name: "Erinome", description: "Clear" },
-  { name: "Algenib", description: "Gravelly" },
-  { name: "Rasalgethi", description: "Informative" },
-  { name: "Laomedeia", description: "Upbeat" },
-  { name: "Achernar", description: "Soft" },
-  { name: "Alnilam", description: "Firm" },
-  { name: "Schedar", description: "Even" },
-  { name: "Gacrux", description: "Mature" },
-  { name: "Pulcherrima", description: "Forward" },
-  { name: "Achird", description: "Friendly" },
-  { name: "Zubenelgenubi", description: "Casual" },
-  { name: "Vindemiatrix", description: "Gentle" },
-  { name: "Sadachbia", description: "Lively" },
-  { name: "Sadaltager", description: "Knowledgeable" },
-  { name: "Sulafat", description: "Warm" },
+  { name: "Zephyr", description: "Bright", gender: "female" },
+  { name: "Puck", description: "Upbeat", gender: "male" },
+  { name: "Charon", description: "Informative", gender: "male" },
+  { name: "Kore", description: "Firm", gender: "female" },
+  { name: "Fenrir", description: "Excitable", gender: "male" },
+  { name: "Leda", description: "Youthful", gender: "female" },
+  { name: "Orus", description: "Firm", gender: "male" },
+  { name: "Aoede", description: "Breezy", gender: "female" },
+  { name: "Callirrhoe", description: "Easy-going", gender: "female" },
+  { name: "Autonoe", description: "Bright", gender: "female" },
+  { name: "Enceladus", description: "Breathy", gender: "male" },
+  { name: "Iapetus", description: "Clear", gender: "male" },
+  { name: "Umbriel", description: "Easy-going", gender: "male" },
+  { name: "Algieba", description: "Smooth", gender: "male" },
+  { name: "Despina", description: "Smooth", gender: "female" },
+  { name: "Erinome", description: "Clear", gender: "female" },
+  { name: "Algenib", description: "Gravelly", gender: "male" },
+  { name: "Rasalgethi", description: "Informative", gender: "male" },
+  { name: "Laomedeia", description: "Upbeat", gender: "female" },
+  { name: "Achernar", description: "Soft", gender: "female" },
+  { name: "Alnilam", description: "Firm", gender: "male" },
+  { name: "Schedar", description: "Even", gender: "male" },
+  { name: "Gacrux", description: "Mature", gender: "female" },
+  { name: "Pulcherrima", description: "Forward", gender: "female" },
+  { name: "Achird", description: "Friendly", gender: "male" },
+  { name: "Zubenelgenubi", description: "Casual", gender: "male" },
+  { name: "Vindemiatrix", description: "Gentle", gender: "female" },
+  { name: "Sadachbia", description: "Lively", gender: "male" },
+  { name: "Sadaltager", description: "Knowledgeable", gender: "male" },
+  { name: "Sulafat", description: "Warm", gender: "female" },
 ];
 
 export const GEMINI_VOICE_NAMES: string[] = GEMINI_VOICES.map((v) => v.name);
@@ -54,6 +60,30 @@ export function pickVoice(index: number, name: string): string {
   if (name.toLowerCase() === "narrator") return DEFAULT_NARRATOR_VOICE;
   const pool = GEMINI_VOICE_NAMES.filter((v) => v !== DEFAULT_NARRATOR_VOICE);
   return pool[index % pool.length];
+}
+
+/**
+ * Deterministic auto-assignment for characters without an explicit voice:
+ * alternates female/male pools so a multi-character story gets a balanced,
+ * distinguishable cast out of the box. Never reuses a voice already taken.
+ */
+const FEMALE_POOL = GEMINI_VOICES.filter((v) => v.gender === "female").map((v) => v.name);
+const MALE_POOL = GEMINI_VOICES.filter((v) => v.gender === "male").map((v) => v.name);
+
+export function autoPickVoice(taken: Set<string>, assignmentIndex: number): string {
+  const preferFemale = assignmentIndex % 2 === 0;
+  const pools = preferFemale ? [FEMALE_POOL, MALE_POOL] : [MALE_POOL, FEMALE_POOL];
+  for (const pool of pools) {
+    for (const v of pool) {
+      if (!taken.has(v)) {
+        taken.add(v);
+        return v;
+      }
+    }
+  }
+  const fallback = GEMINI_VOICE_NAMES[assignmentIndex % GEMINI_VOICE_NAMES.length];
+  taken.add(fallback);
+  return fallback;
 }
 
 export function isKnownPrebuiltVoice(voice: string): boolean {
