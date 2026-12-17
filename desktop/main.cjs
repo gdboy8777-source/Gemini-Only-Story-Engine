@@ -35,6 +35,7 @@ const { spawn, spawnSync } = require("node:child_process");
 const PRODUCT = "GeminiStoryStudio";
 const isSmoke = process.argv.includes("--smoke-test");
 const isRelaunch = process.argv.includes("--relaunched-unelevated");
+const isCompatFixed = process.argv.includes("--compat-fixed");
 
 const DATA_ROOT =
   process.env.GSS_DATA_DIR ||
@@ -165,40 +166,97 @@ function isProcessElevated() {
   }
 }
 
+function safeLogSize() {
+  try {
+    return fs.statSync(LOG_FILE).size;
+  } catch {
+    return 0;
+  }
+}
+
+/** Windows sometimes pins "Run this program as an administrator" onto an exe
+ *  (Program Compatibility Assistant). PostgreSQL cannot run as Administrator,
+ *  so clear the flag for OUR exe and relaunch once. */
+function clearRunAsAdminCompatFlag() {
+  try {
+    const key = "HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers";
+    const q = spawnSync("reg", ["query", key, "/v", process.execPath], { encoding: "utf8", timeout: 10_000, windowsHide: true });
+    if (q.status !== 0 || !/RUNASADMIN/i.test(String(q.stdout || ""))) return false;
+    spawnSync("reg", ["delete", key, "/v", process.execPath, "/f"], { encoding: "utf8", timeout: 10_000, windowsHide: true });
+    log("cleared forced-administrator compatibility flag for", process.execPath);
+    return true;
+  } catch (e) {
+    log("compat flag check failed:", String((e && e.message) || e));
+    return false;
+  }
+}
+
 /**
  * Relaunch this app as a normal (non-elevated) user. PostgreSQL refuses
- * administrative tokens, and so do several Windows file/permission paths.
- * Primary mechanism: a least-privilege scheduled task (robust with spaces in
- * the install path). Fallback: runas SAFER Basic User.
+ * administrative tokens. Primary mechanism: runas SAFER Basic User (verified
+ * on CI). Fallback: least-privilege scheduled task. If neither produces a
+ * running instance, the user gets explicit instructions instead of silence.
  */
-function relaunchUnelevated() {
-  const command = `"${process.execPath}" --relaunched-unelevated${isSmoke ? " --smoke-test" : ""}`;
+function relaunchUnelevated(extraFlags = "") {
+  const command = `"${process.execPath}" --relaunched-unelevated${isCompatFixed ? " --compat-fixed" : ""}${extraFlags}${isSmoke ? " --smoke-test" : ""}`;
   log("RELAPUNCH: launching a non-elevated instance:", command);
-  let method = "schtasks";
+  const before = safeLogSize();
   try {
-    const create = spawnSync(
-      "schtasks",
-      ["/create", "/tn", "GeminiStoryStudio-deelevate", "/tr", command, "/sc", "once", "/st", "00:00", "/rl", "limited", "/f"],
-      { encoding: "utf8", timeout: 15_000, windowsHide: true },
-    );
-    if (create.status !== 0) throw new Error(String(create.stderr || create.stdout || create.status));
-    const run = spawnSync("schtasks", ["/run", "/tn", "GeminiStoryStudio-deelevate"], {
-      encoding: "utf8",
-      timeout: 15_000,
-      windowsHide: true,
-    });
-    if (run.status !== 0) throw new Error(String(run.stderr || run.stdout || run.status));
-    // Clean up the helper task shortly after it starts.
-    setTimeout(() => {
-      spawnSync("schtasks", ["/delete", "/tn", "GeminiStoryStudio-deelevate", "/f"], { windowsHide: true });
-    }, 60_000).unref();
+    const child = spawn("runas", ["/trustlevel:0x20000", command], { detached: true, stdio: "ignore", windowsHide: true });
+    child.on("error", (e) => log("runas dispatch error:", String(e.message || e)));
+    child.unref();
+    log("runas dispatch attempted");
   } catch (e) {
-    log("schtasks relaunch failed:", String((e && e.message) || e), "— falling back to runas");
-    method = "runas";
-    spawn("runas", ["/trustlevel:0x20000", command], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    log("runas dispatch failed:", String((e && e.message) || e));
   }
-  log("relaunch dispatched via", method);
-  setTimeout(() => app.exit(0), 2_500);
+
+  const giveUp = () => {
+    dialog.showErrorBox(
+      PRODUCT,
+      "Windows is forcing GeminiStoryStudio to run as Administrator, but its " +
+        "database cannot run as Administrator.\n\n" +
+        "Fix:\n" +
+        "1. Right-click GeminiStoryStudio.exe → Properties → Compatibility.\n" +
+        "2. Uncheck \"Run this program as an administrator\".\n" +
+        "3. Start the app normally (double-click).\n\n" +
+        "Also allow the app in Windows Security / antivirus if it is blocked.\n" +
+        "Log: " + LOG_FILE,
+    );
+    app.exit(1);
+  };
+
+  setTimeout(() => {
+    if (safeLogSize() > before) {
+      log("relaunched instance is up");
+      app.exit(0);
+      return;
+    }
+    log("no sign of a relaunched instance — trying schtasks fallback");
+    try {
+      const create = spawnSync(
+        "schtasks",
+        ["/create", "/tn", "GeminiStoryStudio-deelevate", "/tr", command, "/sc", "once", "/st", "00:00", "/rl", "limited", "/f"],
+        { encoding: "utf8", timeout: 15_000, windowsHide: true },
+      );
+      if (create.status === 0) {
+        spawnSync("schtasks", ["/run", "/tn", "GeminiStoryStudio-deelevate"], { encoding: "utf8", timeout: 15_000, windowsHide: true });
+      }
+    } catch (e) {
+      log("schtasks fallback failed:", String((e && e.message) || e));
+    }
+    setTimeout(() => {
+      if (safeLogSize() > before) {
+        log("relaunched instance is up (schtasks)");
+        app.exit(0);
+      } else {
+        log("relaunch produced no instance");
+        if (isSmoke) {
+          writeSmokeResult({ ok: false, error: "de-elevation relaunch produced no instance" });
+        }
+        giveUp();
+      }
+    }, 10_000);
+  }, 10_000);
 }
 
 /* ------------------------------------------------------------- API key I/O */
@@ -446,10 +504,26 @@ async function boot() {
   // Refuse to run elevated: PostgreSQL rejects administrative tokens, and
   // running as Administrator breaks per-user file permissions. Relaunch as
   // a normal user before touching the database.
-  if (process.platform === "win32" && !isRelaunch && isProcessElevated()) {
-    log("boot: running with an elevated token — de-elevating before start");
-    relaunchUnelevated();
-    return false;
+  if (process.platform === "win32" && isProcessElevated()) {
+    if (!isRelaunch) {
+      log("boot: running with an elevated token — de-elevating before start");
+      relaunchUnelevated();
+      return false;
+    }
+    // The relaunched instance is STILL elevated: Windows is forcing it
+    // (usually a compatibility "Run as administrator" flag on the exe).
+    const hadFlag = clearRunAsAdminCompatFlag();
+    log("boot: still elevated after relaunch; forced-admin compat flag:", hadFlag ? "cleared" : "not found");
+    if (hadFlag && !isCompatFixed) {
+      relaunchUnelevated(" --compat-fixed");
+      return false;
+    }
+    throw new Error(
+      "Windows is forcing GeminiStoryStudio to run as Administrator, but its database " +
+        "cannot run as Administrator.\n\n" +
+        "Fix: right-click GeminiStoryStudio.exe → Properties → Compatibility → " +
+        "uncheck \"Run this program as an administrator\" → then start it normally.",
+    );
   }
 
   fs.mkdirSync(DATA_ROOT, { recursive: true });
