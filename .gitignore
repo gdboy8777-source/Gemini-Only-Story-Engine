@@ -54,3 +54,9 @@ Thumbs.db
 
 # Generated audio
 .data/
+
+# Native desktop build outputs
+desktop/node_modules/
+desktop/dist/
+desktop/server/
+desktop/runtime/

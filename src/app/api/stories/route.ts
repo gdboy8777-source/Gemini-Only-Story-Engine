@@ -1,9 +1,7 @@
 import { db } from "@/db";
-import { characters, segments, stories } from "@/db/schema";
+import { stories } from "@/db/schema";
 import { desc } from "drizzle-orm";
-import { parseScript, uniqueSpeakers } from "@/lib/parser";
-import { groupLines } from "@/lib/grouping";
-import { pickVoice } from "@/lib/voices";
+import { parseAndSaveScript, getStoryState, setStage } from "@/lib/story-service";
 
 export const dynamic = "force-dynamic";
 
@@ -16,38 +14,57 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
   const title = String(body?.title ?? "").trim() || "Untitled story";
   const script = String(body?.script ?? "");
-  const maxChars = Math.min(4000, Math.max(200, Number(body?.maxChars) || 1500));
 
-  const lines = parseScript(script);
-  if (lines.length === 0) {
+  if (!script.trim()) {
     return Response.json({ error: "The script is empty." }, { status: 400 });
-  }
-  const groups = groupLines(lines, { maxChars, maxSpeakers: 2 });
-
-  const existing = await db.select().from(characters);
-  const known = new Set(existing.map((c) => c.name.toLowerCase()));
-  const missing = uniqueSpeakers(lines).filter((s) => !known.has(s.toLowerCase()));
-  if (missing.length > 0) {
-    await db
-      .insert(characters)
-      .values(
-        missing.map((name, i) => ({ name, voice: pickVoice(existing.length + i, name) })),
-      )
-      .onConflictDoNothing();
   }
 
   const [story] = await db
     .insert(stories)
     .values({ title: title.slice(0, 200), script })
     .returning();
-  await db.insert(segments).values(
-    groups.map((g) => ({
-      storyId: story.id,
-      position: g.position,
-      speakers: g.speakers,
-      text: g.text,
-      charCount: g.charCount,
-    })),
+
+  const outcome = await parseAndSaveScript(story.id, script);
+  await setStage(story.id, "created", "done");
+  return Response.json(
+    { id: story.id, dialogues: outcome.dialogues, charactersCreated: outcome.charactersCreated, needsReview: outcome.needsReview },
+    { status: 201 },
   );
-  return Response.json({ id: story.id, segments: groups.length }, { status: 201 });
+}
+
+export async function PUT(req: Request) {
+  // Import a previously exported project manifest (restore as a new story).
+  const body = await req.json().catch(() => null);
+  const manifest = body?.manifest ?? body;
+  if (!manifest?.script && !manifest?.story?.script) {
+    return Response.json({ error: "Invalid manifest: missing script." }, { status: 400 });
+  }
+  const script = String(manifest.script ?? manifest.story.script);
+  const title = String(manifest.title ?? manifest.story?.title ?? "Restored story");
+  const [story] = await db.insert(stories).values({ title: title.slice(0, 200), script }).returning();
+  const outcome = await parseAndSaveScript(story.id, script);
+
+  // Restore dialogue-level metadata (emotions, delivery, pauses) when provided.
+  const rows = Array.isArray(manifest.dialogues) ? manifest.dialogues : [];
+  if (rows.length > 0) {
+    const { dialogues: dialogueTable } = await import("@/db/schema");
+    const { eq: eqOp, and: andOp } = await import("drizzle-orm");
+    for (const d of rows) {
+      if (!d.dialogueId) continue;
+      await db
+        .update(dialogueTable)
+        .set({
+          emotion: d.emotion ?? null,
+          delivery: d.delivery ?? null,
+          intensity: d.intensity ?? null,
+          pace: d.pace ?? null,
+          pitchDirection: d.pitchDirection ?? null,
+          pauseBeforeMs: d.pauseBeforeMs ?? null,
+          pauseAfterMs: d.pauseAfterMs ?? null,
+          ttsText: d.ttsText ?? null,
+        })
+        .where(andOp(eqOp(dialogueTable.storyId, story.id), eqOp(dialogueTable.dialogueId, d.dialogueId)));
+    }
+  }
+  return Response.json({ id: story.id, dialogues: outcome.dialogues, restored: rows.length }, { status: 201 });
 }

@@ -1,0 +1,199 @@
+# Builds Windows installers for the Gemini-Only Story Engine:
+#   1. Desktop (WPF) — self-contained publish + Inno Setup Setup.exe + portable ZIP
+#   2. Web Studio  — portable bundle (Node + Next.js + embedded PostgreSQL) with one-click Start
+# Artifacts are uploaded to the workflow run; release packaging is done from the run artifacts.
+name: windows-release
+
+on:
+  push:
+    branches: [arena/059e9a85-gemini-only-story-engine]
+    tags: ["v[0-9]*"]
+    paths:
+      - "windows/**"
+      - "src/**"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.ts"
+      - ".github/workflows/windows-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  desktop-installer:
+    name: WPF desktop installer
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Run desktop unit tests
+        run: dotnet test windows/GeminiStoryEngine.sln -c Release --nologo
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build installer + portable zip
+        shell: pwsh
+        run: ./windows/scripts/build-installer.ps1 -Version 0.2.0
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem windows/artifacts/installer/*.exe, windows/artifacts/*.zip |
+            ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash )  $( $_.Name )" } |
+            Tee-Object -FilePath windows/artifacts/SHA256SUMS-desktop.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-desktop
+          path: |
+            windows/artifacts/installer/*.exe
+            windows/artifacts/*.zip
+            windows/artifacts/SHA256SUMS-desktop.txt
+          if-no-files-found: error
+
+  web-studio-portable:
+    name: Web studio portable bundle
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies and build
+        run: |
+          npm ci
+          npm run build
+
+      - name: Prune to production dependencies
+        run: npm ci --omit=dev
+
+      - name: Download portable Node.js runtime
+        shell: pwsh
+        run: |
+          $rel = (Invoke-RestMethod "https://nodejs.org/dist/index.json") |
+            Where-Object { $_.version.StartsWith("v22.") -and $_.lts } | Select-Object -First 1
+          if (-not $rel) { $rel = (Invoke-RestMethod "https://nodejs.org/dist/index.json") | Where-Object { $_.version.StartsWith("v22.") } | Select-Object -First 1 }
+          $v = $rel.version
+          Write-Host "Bundling Node $v"
+          Invoke-WebRequest "https://nodejs.org/dist/$v/node-$v-win-x64.zip" -OutFile node.zip
+          Expand-Archive node.zip -DestinationPath node-tmp
+          New-Item -ItemType Directory -Force -Path studio/node | Out-Null
+          Copy-Item "node-tmp/node-$v-win-x64/node.exe" studio/node/node.exe
+
+      - name: Assemble portable studio bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path studio/app | Out-Null
+          Copy-Item .next studio/app/.next -Recurse
+          Copy-Item node_modules studio/app/node_modules -Recurse
+          Copy-Item package.json, package-lock.json, next.config.ts studio/app/
+          Copy-Item scripts studio/app/scripts -Recurse
+          Copy-Item .env.example studio/app/
+          if (Test-Path public) { Copy-Item public studio/app/public -Recurse }
+          if (Test-Path docs) { Copy-Item docs studio/app/docs -Recurse }
+
+          @'
+          @echo off
+          setlocal
+          cd /d "%~dp0app"
+          echo Starting local database and studio...
+          "%~dp0node\node.exe" scripts\start-db.mjs
+          if errorlevel 1 (
+            echo.
+            echo Database failed to start. See the message above.
+            pause
+            exit /b 1
+          )
+          start "Gemini Story Studio" "%~dp0node\node.exe" node_modules\next\dist\bin\next start -H 0.0.0.0 -p 3000
+          timeout /t 5 /nobreak >nul
+          start "" http://localhost:3000
+          echo.
+          echo Studio is running at http://localhost:3000  — close this window any time.
+          pause
+          '@ | ForEach-Object { $_.TrimStart() } | Set-Content -Encoding ASCII studio/Start-Studio.bat
+
+          @'
+          Gemini-Only Story Engine — Portable Web Studio for Windows
+          ===========================================================
+
+          INSTALLATION: unzip this file anywhere (e.g. Desktop\GeminiStoryStudio),
+          then double-click "Start-Studio.bat". A browser opens http://localhost:3000.
+
+          API KEY (needed only for audio generation and voice previews):
+            1. Get a free key: https://aistudio.google.com/apikey
+            2. Open the "app" folder, create a text file named ".env.local"
+            3. Put one line in it:   GEMINI_API_KEY=your_key_here
+            4. Restart Start-Studio.bat
+          Everything else (parsing, characters, reels planning, segmentation,
+          validation) works without a key.
+
+          DATA: all projects and audio live in "app\.data" (portable — the folder
+          can be moved or copied with all your work inside).
+
+          UNINSTALL: delete the folder.
+
+          বাংলা:
+            ফাইলটি আনজিপ করে "Start-Studio.bat"-এ ডাবল ক্লিক করুন — ব্রাউজারে স্টুডিও খুলবে।
+            অডিও তৈরি করতে চাইলে https://aistudio.google.com/apikey থেকে ফ্রি API key নিয়ে
+            "app" ফোল্ডারে ".env.local" নামে ফাইল বানিয়ে সেখানে লিখুন: GEMINI_API_KEY=আপনার_key
+            আপনার সব প্রজেক্ট ও অডিও থাকবে "app\.data" ফোল্ডারে।
+          '@ | ForEach-Object { $_.TrimStart() } | Set-Content -Encoding UTF8 studio/README-Windows.txt
+
+      - name: Zip bundle
+        shell: pwsh
+        run: |
+          tar -a -c -f GeminiStoryStudio-Portable-0.2.0-win-x64.zip studio
+          "$( (Get-FileHash GeminiStoryStudio-Portable-0.2.0-win-x64.zip -Algorithm SHA256).Hash )  GeminiStoryStudio-Portable-0.2.0-win-x64.zip" |
+            Tee-Object -FilePath SHA256SUMS-studio.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-studio
+          path: |
+            GeminiStoryStudio-Portable-0.2.0-win-x64.zip
+            SHA256SUMS-studio.txt
+          if-no-files-found: error
+
+  # On version tags, attach the portable Web Studio bundle (and checksums) to
+  # the GitHub Release created by release.yml (the repo's release pipeline).
+  attach-to-release:
+    name: Attach studio bundle to release
+    if: github.ref_type == 'tag'
+    needs: [desktop-installer, web-studio-portable]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Wait for the release, then upload studio bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          for i in $(seq 1 24); do
+            if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then break; fi
+            echo "Waiting for release ${{ github.ref_name }} to be created... ($i)"
+            sleep 10
+          done
+          gh release view "${{ github.ref_name }}"
+          gh release upload "${{ github.ref_name }}" \
+            assets/GeminiStoryStudio-Portable-*.zip \
+            assets/SHA256SUMS-*.txt \
+            --clobber
+          echo "Uploaded:" && gh release view "${{ github.ref_name }}" --json assets -q '.assets[].name'

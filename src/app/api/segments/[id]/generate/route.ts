@@ -1,7 +1,7 @@
 import { db } from "@/db";
 import { characters, segments } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
-import { buildPrompt, geminiConfigured, resolveVoices, synthesize } from "@/lib/gemini";
+import { buildPrompt, geminiConfigured, resolveVoices, synthesizeLegacy } from "@/lib/gemini";
 import { saveAudio } from "@/lib/storage";
 import { wrapPcm } from "@/lib/wav";
 
@@ -30,7 +30,7 @@ export async function POST(_req: Request, { params }: Ctx) {
     const library = await db.select().from(characters);
     const voices = resolveVoices(seg.speakers, library);
     const prompt = buildPrompt(seg.speakers, seg.text, library);
-    const pcm = await synthesize(prompt, voices);
+    const pcm = await synthesizeLegacy(prompt, voices);
     const file = await saveAudio(`segment-${id}.wav`, wrapPcm(pcm));
     await db
       .update(segments)

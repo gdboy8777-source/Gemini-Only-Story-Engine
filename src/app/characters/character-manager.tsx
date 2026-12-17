@@ -58,7 +58,7 @@ export default function CharacterManager({ initial }: { initial: Row[] }) {
           Voice
           <select value={voice} onChange={(e) => setVoice(e.target.value)} className={`${input} mt-1 block`}>
             {GEMINI_VOICES.map((v) => (
-              <option key={v}>{v}</option>
+              <option key={v.name} value={v.name}>{v.name} — {v.description}</option>
             ))}
           </select>
         </label>
@@ -92,7 +92,7 @@ export default function CharacterManager({ initial }: { initial: Row[] }) {
                   className={input}
                 >
                   {GEMINI_VOICES.map((v) => (
-                    <option key={v}>{v}</option>
+                    <option key={v.name} value={v.name}>{v.name}</option>
                   ))}
                 </select>
               </td>

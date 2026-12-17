@@ -1,119 +1,143 @@
-# 🎙️ Gemini-Only Story Engine
+# Gemini-Only Story Engine — AI Story Voice Production Studio
 
-Turn a plain-text script into a fully voiced, multi-character audio story using **Google Gemini text-to-speech only**.
-
-| | |
-|---|---|
-| **Current version** | `0.1.0` (initial development release) |
-| **Platform** | Windows 10 / 11 (x64) desktop app, plus a Next.js web companion |
-| **Latest release** | [Releases page](../../releases) · [Latest](../../releases/latest) |
-
-## ⬇️ Download (Windows)
-
-1. Open the **[Releases page](../../releases)** and pick the newest version.
-2. Download `GeminiOnlyStoryEngine-Setup-<version>.exe` (installer) **or** `GeminiOnlyStoryEngine-Portable-<version>-win-x64.zip` (no install, unzip and run `GeminiStoryEngine.exe`).
-3. Double-click the installer and follow the wizard. No Visual Studio, .NET install, or source editing is required (the app is self-contained).
-4. Launch **Gemini-Only Story Engine** from the Windows Start Menu.
-
-> The repository is private by default; you must be signed in to GitHub with access to see Releases.
-> `v0.x` releases are flagged *pre-release* on GitHub, so "Latest" only points to a release once `v1.0.0` is published — use the Releases page until then.
-> The installer is not code-signed, so Windows SmartScreen may show "Unknown publisher" (choose *More info → Run anyway*).
-
-## Features
-
-- **Script parser** – `Name: dialogue`, `Name (whispering): dialogue`, un-attributed lines → *Narrator*, `#` / `//` comments.
-- **Smart Grouping** – merges consecutive lines into as few Gemini requests as possible, respecting a character budget and Gemini's 2-speaker limit per multi-speaker request; long passages are split at sentence boundaries.
-- **Sequential generation queue** – one request at a time, in order, with retry/backoff on rate limits, per-segment status, resume of unfinished segments, and Stop.
-- **Character & voice library** – assign any of the 30 Gemini prebuilt voices and an optional delivery style to each character; stored in SQLite (desktop) / PostgreSQL (web).
-- **Export** – merged WAV; MP3 (with loudness normalisation) when FFmpeg is installed.
-- **Privacy** – your API key is stored encrypted for your Windows account (DPAPI) and is never part of the installer, source, or logs.
-
-### Script format
-
-```text
-The lighthouse stood alone against the storm.
-Mara (nervously): Did you hear that? Something is out there.
-Tobias: It's only the wind, Mara.
-Mara: The wind doesn't knock.
-```
-
-Speaker names are at most 4 words. A line like `He said: hello` is therefore read as narration… but `Chapter 1: Intro` would be treated as a speaker called "Chapter 1".
-
-## Gemini API setup
-
-1. Create a free key at <https://aistudio.google.com/apikey>.
-2. In the desktop app click **Gemini API key…** and paste it (or set the `GEMINI_API_KEY` environment variable).
-3. Parse your script, press **Generate audio**, then **Export…**.
-
-The default model is `gemini-2.5-flash-preview-tts`. Free-tier keys have low per-minute limits; the queue retries automatically with backoff.
-
-## Repository layout
+Turn a bilingual (Bengali/English) story script into a complete multi-voice
+audio story with Gemini TTS — generated **by character**, segmented **by
+dialogue**, assembled **by original story order**.
 
 ```
-windows/                     C# / .NET 8 solution (GeminiStoryEngine.sln)
-  src/GeminiStoryEngine.Core     parser, grouping, Gemini client, queue, WAV, FFmpeg, SQLite
-  src/GeminiStoryEngine.Desktop  WPF application
-  tests/GeminiStoryEngine.Tests  xUnit unit/integration tests
-  installer/                     Inno Setup script
-  scripts/build-installer.ps1    publish + installer + portable ZIP
-src/  tests/                 Next.js + PostgreSQL web companion (same pipeline in TypeScript)
-.github/workflows/           windows-build.yml (CI) and release.yml (tagged releases)
+Narrator — calm
+Rahim (curious, whispering): করিম, তুমি এখানে কী করছ?
+Karim: আমি তোমার জন্য অপেক্ষা করছিলাম।
+Rahim (angry): তুমি আমাকে আগে বলোনি কেন?
 ```
 
-## Building from source
+becomes three **Character Master Voice Reels** (narrator, rahim, karim) with
+one consistent voice per character, split into per-dialogue clips by real
+audio alignment, and reassembled into the final story in the exact original
+order. See [`docs/MASTER_REEL_SYSTEM.md`](docs/MASTER_REEL_SYSTEM.md).
 
-**Desktop (Windows, .NET 8 SDK):**
+---
 
-```powershell
-dotnet test windows/GeminiStoryEngine.sln -c Release
-./windows/scripts/build-installer.ps1 -Version 0.1.0   # needs Inno Setup 6
-```
-
-**Web companion (Node 22, PostgreSQL):**
+## Quick start
 
 ```bash
-cp .env.example .env       # set DATABASE_URL and GEMINI_API_KEY
-npm install && npx drizzle-kit push
-node --test tests/engine.test.mjs
-npm run dev
+npm install
+npm run dev          # boots an embedded PostgreSQL + Next.js (zero config)
 ```
 
-## Releasing
+Open <http://localhost:3000>, create a project (a Bengali sample script is
+provided), and follow Simple Mode. The studio runs fully without an API key —
+parsing, character/voice planning, reel planning, segmentation and validation
+all work. **Audio generation and voice previews need a Gemini API key**:
+
+1. get a free key at <https://aistudio.google.com/apikey>;
+2. put it in `.env` as `GEMINI_API_KEY=...`;
+3. restart the server.
+
+Without a key, generation endpoints return a clear error with setup
+instructions — the app never fabricates success. *Note: free Gemini TTS is
+free through 2026-12-31; billing afterwards is pay-as-you-go.*
+
+### Native Windows desktop app
+
+A standalone desktop build of the full studio (native window, auto-managed
+backend + embedded PostgreSQL, DPAPI-protected API key, Start Menu/Desktop
+shortcuts, uninstaller) is published on the
+[Releases](https://github.com/gdboy8777-source/Gemini-Only-Story-Engine/releases)
+page: `GeminiStoryStudio-Setup-<version>-win-x64.exe`. It is built and
+**verified end-to-end by CI on a clean Windows x64 VM** (install → run →
+uninstall → data preserved) before publishing. See
+[`docs/CHANGELOG.md`](docs/CHANGELOG.md).
+
+### Production
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+npm run build
+npm run start        # or point DATABASE_URL at a real PostgreSQL first
 ```
 
-`release.yml` builds, runs the tests, produces the installer and portable ZIP and only then creates the GitHub Release. Versions below 1.0.0 are published as pre-releases.
+### Tests
 
-## Status
+```bash
+npm test             # 60 automated tests (parsing→reels→alignment→recovery)
+npm run typecheck
+npm run lint
+```
 
-| Area | Status |
+## Why this architecture
+
+Independent TTS requests drift: the same voice name sounds different between
+requests, so a story generated dialogue-by-dialogue falls apart acoustically.
+The engine therefore consolidates each character's dialogue into one
+single-voice request with per-turn performance metadata (emotion, delivery,
+pace as `speechMetadata.style` — Gemini 3.8; verbatim transcripts, so the
+model never reads stage directions aloud), splits long reels only at dialogue
+boundaries, then extracts clips by **real audio alignment** (silence/VAD with
+verified/suggested/estimated confidence — never character-count timing) and
+assembles strictly by `sequence_index`. Full architecture:
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## Feature highlights
+
+- **Script model** — stable dialogue IDs, emotion/delivery as structured
+  metadata, Bengali parsing with explicit `Needs Review` flags (never silent
+  rewrites), script editor with undo/redo, split/merge, merge-on-reparse.
+- **Voice identity** — persistent profiles (voice, model, language,
+  description, defaults), cached A/B previews on identical lines, approval +
+  locking (approved voices never change automatically), 30 prebuilt voices +
+  the live extended voice library.
+- **Generation** — sequential smart queue with 13 job states, error-aware
+  retries (`Retry-After` respected), request-hash caching (no duplicate
+  spend), checkpoint recovery after crashes, per-section error surfaces.
+- **Regeneration** — targeted per-dialogue (cheap, may mismatch neighbours) or
+  whole-reel (max consistency, more quota) with the trade-off stated up front;
+  every version preserved, nothing overwritten.
+- **Audio** — 24 kHz mono WAV/L16, manual boundary editing with versioned
+  trims, QC checks (cuts, silence, clipping, low confidence), review flag
+  vocabulary, chronological final assembly with configurable pauses.
+- **Bengali** — first-class parsing, pronunciation dictionary (original text
+  untouched, `tts_text` overrides), Bengali emotion tag aliases.
+- **Persistence** — PostgreSQL with tracked idempotent migrations (v0.1
+  databases upgrade in place), atomic file writes, tar project export with a
+  secret-free manifest.
+- **UI** — guided Simple Mode and a full Advanced workspace (Script Editor ·
+  Characters & Voices · Generation · Master Reels · Alignment & Clips ·
+  Timeline · QC · Settings) with real progress states and a usage dashboard of
+  recorded facts.
+
+## Documentation
+
+| Doc | Contents |
 |---|---|
-| Core library, tests, desktop app | Implemented. CI (Windows Build workflow) compiles the solution and passes the xUnit suite |
-| Installer + portable ZIP | Built by CI; **not yet manually installed/launched on a clean Windows machine** |
-| FFmpeg bundling | Not included (optional, PATH lookup) |
-| Code signing | Not included |
-| Audio quality tuning against live Gemini API | Not yet verified with a real key |
+| [docs/INITIAL_AUDIT.md](docs/INITIAL_AUDIT.md) | what was wrong in the original repo |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | pipeline, data model, storage |
+| [docs/VOICE_GENERATION.md](docs/VOICE_GENERATION.md) | Gemini TTS schema, emotions, voice profiles |
+| [docs/MASTER_REEL_SYSTEM.md](docs/MASTER_REEL_SYSTEM.md) | character-wise generation |
+| [docs/AUDIO_SEGMENTATION.md](docs/AUDIO_SEGMENTATION.md) | alignment & clipping rules |
+| [docs/REGENERATION_AND_RECOVERY.md](docs/REGENERATION_AND_RECOVERY.md) | versions, retries, crash recovery |
+| [docs/API_CONFIGURATION.md](docs/API_CONFIGURATION.md) | keys, models, limits, security |
+| [docs/UI_UX_GUIDE.md](docs/UI_UX_GUIDE.md) | studio UX conventions |
+| [docs/TESTING.md](docs/TESTING.md) | test categories A–I |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | release history |
 
-## Known limitations
+## Configuration
 
-- Gemini multi-speaker TTS accepts max 2 speakers per request; scenes with 3+ speakers are split across requests.
-- Per-line directions are sent as `[direction]` hints; how strongly they are honoured depends on the model.
-- Segment boundaries add a fixed 0.6 s pause when merging.
-
-## Troubleshooting
-
-| Problem | Fix |
-|---|---|
-| "Gemini API 400/403" | Check the API key and that the Generative Language API is enabled for it. |
-| "Gemini API 429" | Rate limit: wait; the queue retries automatically. Use *Generate audio* again to resume failed segments. |
-| MP3 export says FFmpeg is missing | Install FFmpeg and make sure `ffmpeg` works in a terminal, or export WAV. |
-| SmartScreen warning | The installer is unsigned; choose *More info → Run anyway*. |
-| Reset all data | Delete `%LocalAppData%\GeminiStoryEngine`. |
+See [`.env.example`](.env.example). Everything is configurable in
+**Settings**: model registry (Gemini 3.8 primary, legacy fallbacks with
+documented trade-offs — never silently switched), audio format, section size
+budgets, alignment thresholds and safety margins, retry policy, pause
+presets, cache policy. Model limits come from the current registry, never
+hardcoded assumptions.
 
 ## Security
 
-Never commit API keys or tokens. `.gitignore` excludes `.env`, databases and audio files. Rotate any token that was ever pasted into a chat or log.
+The Gemini API key lives only in server environment files (gitignored). It is
+never exposed to the client, logs, exports, or Git history. If a key is found
+in a tracked file: remove it and **rotate it immediately**.
 
-See [CHANGELOG.md](CHANGELOG.md).
+## Windows desktop app (`windows/`)
+
+The WPF desktop app is the v0.1 baseline and remains buildable on Windows with
+Visual Studio + .NET 8 (`GeminiOnlyStoryEngine.sln`). It is not built in CI
+(WPF requires Windows); the porting map for the upgraded engine is in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
