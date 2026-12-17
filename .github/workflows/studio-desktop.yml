@@ -42,19 +42,19 @@ jobs:
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ./desktop/scripts/assemble.ps1 -Version 0.2.2
+        run: ./desktop/scripts/assemble.ps1 -Version 0.2.3
 
       - name: Verify the built installer end-to-end (install → run → uninstall)
         shell: pwsh
-        run: ./desktop/scripts/smoke.ps1 -Installer desktop/dist/installer/GeminiStoryStudio-Setup-0.2.2-win-x64.exe
+        run: ./desktop/scripts/smoke.ps1 -Installer desktop/dist/installer/GeminiStoryStudio-Setup-0.2.3-win-x64.exe
 
       - name: Collect release assets
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          Copy-Item desktop/dist/installer/GeminiStoryStudio-Setup-0.2.2-win-x64.exe release-assets/
-          Copy-Item desktop/dist/GeminiStoryStudio-Portable-0.2.2-win-x64.zip release-assets/
-          Copy-Item desktop/dist/SHA256SUMS-0.2.2.txt release-assets/
+          Copy-Item desktop/dist/installer/GeminiStoryStudio-Setup-0.2.3-win-x64.exe release-assets/
+          Copy-Item desktop/dist/GeminiStoryStudio-Portable-0.2.3-win-x64.zip release-assets/
+          Copy-Item desktop/dist/SHA256SUMS-0.2.3.txt release-assets/
 
       - uses: actions/upload-artifact@v4
         with:

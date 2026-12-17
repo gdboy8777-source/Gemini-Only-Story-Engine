@@ -4,6 +4,20 @@ All notable changes to the Gemini-Only Story Engine. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are
 calendrical where meaningful.
 
+## [0.2.3] — 2026-12-17 — Automatic database repair + startup splash
+
+### Fixed
+- **Startup loop on real machines** ("PostgreSQL could not start … could not
+  open file …/global/pg_control"): an interrupted first-time database
+  initialisation left a non-empty `pgdata` that is not a database; the app
+  now detects it (missing `global/pg_control`), moves it aside as
+  `pgdata.broken-<timestamp>` (never deleted) and starts a fresh cluster.
+- A startup splash ("Starting the studio and its database… First run can take
+  up to a minute") prevents users from force-closing the app during the slow
+  first-run initialisation — the main cause of that debris.
+- CI smoke now seeds the exact debris as a regression test and asserts the
+  automatic repair (backup kept, fresh cluster created).
+
 ## [0.2.2] — 2026-12-16 — Startup reliability on real Windows machines
 
 ### Fixed

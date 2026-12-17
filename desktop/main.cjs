@@ -291,6 +291,36 @@ function isPostgresAdminRefusal() {
   return /administrative permission/i.test(postgresOutput);
 }
 
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function renameWithRetry(from, to) {
+  let lastErr = null;
+  for (let i = 0; i < 20; i++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (e) {
+      lastErr = e;
+      sleepSync(250); // antivirus may briefly hold files
+    }
+  }
+  throw lastErr;
+}
+
+/** 'valid' = complete cluster (pg_control present), 'empty' = nothing yet,
+ *  'debris' = interrupted initialisation — not a database, safe to move aside. */
+function clusterState() {
+  try {
+    const entries = fs.readdirSync(PG_DATA);
+    if (entries.length === 0) return "empty";
+    return fs.existsSync(path.join(PG_DATA, "global", "pg_control")) ? "valid" : "debris";
+  } catch {
+    return "empty";
+  }
+}
+
 function clearStalePidFile() {
   const pidFile = path.join(PG_DATA, "postmaster.pid");
   if (!fs.existsSync(pidFile)) return;
@@ -320,6 +350,18 @@ async function startDatabase() {
   // require() and import() shapes.
   const epModule = require("embedded-postgres");
   const EmbeddedPostgres = epModule.default ?? epModule;
+
+  // Repair an interrupted first-time initialisation: a non-empty directory
+  // without global/pg_control is NOT a database — starting against it fails
+  // forever. Move it aside (kept as a backup, never deleted) and start fresh.
+  const state = clusterState();
+  if (state === "debris") {
+    const backup = path.join(DATA_ROOT, `pgdata.broken-${Date.now()}`);
+    log("database directory holds no complete cluster (interrupted initialisation?) — moving it to", backup);
+    renameWithRetry(PG_DATA, backup);
+    log("debris moved aside; starting a fresh cluster");
+  }
+
   fs.mkdirSync(PG_DATA, { recursive: true });
   clearStalePidFile();
   pgPort = await getFreePort();
@@ -341,18 +383,28 @@ async function startDatabase() {
     },
     onError: (err) => log("postgres error:", String((err && err.message) || err)),
   });
-  try {
-    await pg.initialise();
-    log("database cluster initialised");
-  } catch (e) {
-    const msg = String((e && e.message) || e);
-    if (/exists but is not empty|already been initialized|already initialized/i.test(msg)) {
-      log("reusing existing database cluster");
-    } else if (/administrative permission|not permitted/i.test(msg) && process.platform === "win32" && !isRelaunch) {
-      relaunchUnelevated();
-      return false;
-    } else {
-      throw e;
+  if (state === "valid") {
+    log("reusing existing database cluster");
+  } else {
+    try {
+      await pg.initialise();
+      log("database cluster initialised");
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      const nowValid = clusterState() === "valid";
+      if (/already been initialized|already initialized/i.test(msg) || (/exists but is not empty/i.test(msg) && nowValid)) {
+        log("reusing existing database cluster");
+      } else if (/exists but is not empty/i.test(msg) && !nowValid) {
+        throw new Error(
+          `The database directory ${PG_DATA} is not a complete database and could not be repaired automatically. ` +
+            `Close all GeminiStoryStudio windows, rename that folder (e.g. to pgdata.old) and start the app again.`,
+        );
+      } else if (/administrative permission|not permitted/i.test(msg) && process.platform === "win32" && !isRelaunch) {
+        relaunchUnelevated();
+        return false;
+      } else {
+        throw e;
+      }
     }
   }
   log("starting postgres on port", pgPort);
@@ -437,6 +489,28 @@ async function shutdown() {
 }
 
 /* ---------------------------------------------------------------- windows */
+
+function createSplash() {
+  const splash = new BrowserWindow({
+    width: 420,
+    height: 170,
+    frame: false,
+    resizable: false,
+    center: true,
+    alwaysOnTop: true,
+    title: PRODUCT,
+    webPreferences: { contextIsolation: true },
+  });
+  splash.loadURL(
+    "data:text/html;charset=utf-8," +
+      encodeURIComponent(
+        "<html><body style=\"background:#0f172a;color:#e2e8f0;font-family:'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\">" +
+          "<div style=\"text-align:center\"><div style=\"font-size:20px;font-weight:600\">GeminiStoryStudio</div>" +
+          "<div style=\"opacity:.75;margin-top:10px;font-size:13px\">Starting the studio and its database…<br>First run can take up to a minute.</div></div></body></html>",
+      ),
+  );
+  return splash;
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -639,13 +713,18 @@ app.whenReady().then(async () => {
     }, 300_000).unref();
   }
   try {
+    const splash = isSmoke ? null : createSplash();
     const started = await boot();
-    if (started === false) return; // relaunching
+    if (started === false) {
+      if (splash && !splash.isDestroyed()) splash.close();
+      return; // relaunching
+    }
     if (isSmoke) {
       await runSmokeTest();
       return;
     }
     createWindow();
+    if (splash && !splash.isDestroyed()) splash.close();
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });

@@ -51,6 +51,13 @@ if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force }
 foreach ($d in @($localData, $roamingData)) { if (Test-Path $d) { Remove-Item $d -Recurse -Force } }
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 
+# Regression seed: an interrupted database initialisation leaves a non-empty
+# pgdata with no global/pg_control. The app must detect and repair this
+# automatically (this exact debris caused startup loops on real machines).
+New-Item -ItemType Directory -Force -Path (Join-Path $localData "pgdata") | Out-Null
+"partial-initdb-debris" | Set-Content (Join-Path $localData "pgdata/interrupted-init.marker")
+Note "Seeded interrupted-init debris in pgdata (repair regression test)"
+
 # ------------------------------------------------------------------ install
 Note "Running installer silently..."
 $p = Start-Process $Installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$appDir" -Wait -PassThru
@@ -150,6 +157,9 @@ Note "Smoke OK — checks: $($checks -join ', ')"
 $dataDir = if (Test-Path $localData) { $localData } elseif (Test-Path $roamingData) { $roamingData } else { $null }
 if (!$dataDir) { Fail "no per-user data directory found after smoke" }
 if (!(Test-Path (Join-Path $dataDir "pgdata/PG_VERSION"))) { Fail "embedded PostgreSQL cluster was not created under $dataDir" }
+$repaired = Get-ChildItem $dataDir -Directory -Filter "pgdata.broken-*" -ErrorAction SilentlyContinue
+if (!$repaired) { Fail "interrupted-init debris was not repaired (no pgdata.broken-* backup found)" }
+Note "Debris repair OK (backup kept at $($repaired[0].Name))"
 if (!(Test-Path (Join-Path $dataDir "secrets/api-key.enc"))) { Fail "DPAPI key file missing after smoke" }
 Note "Data OK (pgdata + DPAPI secrets under $dataDir)"
 
