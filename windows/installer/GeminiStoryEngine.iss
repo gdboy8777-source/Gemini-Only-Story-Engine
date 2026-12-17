@@ -8,7 +8,7 @@
 #endif
 
 #ifndef MyAppVersionNumeric
-  #define MyAppVersionNumeric "0.2.0"
+  #define MyAppVersionNumeric "0.3.0"
 #endif
 
 #define MyAppName "Gemini-Only Story Engine"

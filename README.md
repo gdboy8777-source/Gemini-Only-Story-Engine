@@ -7,7 +7,7 @@ Write `Name: dialogue`, give every character a voice, press one button, export a
 
 | | |
 |---|---|
-| **Current version** | `0.2.0` |
+| **Current version** | `0.3.0` |
 | **Windows desktop app** | Windows 10 / 11 (x64) – installer or portable ZIP, nothing else to install |
 | **Web companion** | Next.js + PostgreSQL (optional, for running in a browser) |
 | **Download** | [Releases page](../../releases) |
@@ -88,7 +88,7 @@ It is designed for **local use** (no login). Do not expose it to the internet.
 ```powershell
 dotnet test windows/GeminiStoryEngine.sln -c Release
 ./windows/scripts/run-from-source.ps1                 # run the app (or double-click Run-From-Source.bat)
-./windows/scripts/build-installer.ps1 -Version 0.2.0  # installer + portable ZIP (needs Inno Setup 6)
+./windows/scripts/build-installer.ps1 -Version 0.3.0  # installer + portable ZIP (needs Inno Setup 6)
 ```
 
 **Web:** `npm test` (engine unit tests), `npx tsc --noEmit`, `npm run build`.
@@ -96,7 +96,7 @@ dotnet test windows/GeminiStoryEngine.sln -c Release
 ## 🚀 Releasing
 
 ```bash
-git tag v0.2.0 && git push origin v0.2.0
+git tag v0.3.0 && git push origin v0.3.0
 ```
 
 `release.yml` builds, runs all tests, produces the installer, portable ZIP and `SHA256SUMS.txt`, and only then creates the GitHub Release.

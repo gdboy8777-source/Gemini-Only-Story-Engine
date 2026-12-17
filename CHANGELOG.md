@@ -4,7 +4,7 @@ All notable changes are documented here. This project uses [Semantic Versioning]
 
 ## [Unreleased]
 
-## [0.2.0] - Reliability, current Gemini models and a friendlier UI
+## [0.3.0] - Reliability, current Gemini models and a friendlier UI
 
 ### Fixed
 - **Default model**: `gemini-2.5-flash-preview-tts` is being shut down by Google. The default is now `gemini-3.8-flash-tts`, with the new structured request format (`speech_metadata` speaker/style per turn). Older models are still selectable, and the app falls back to another model if one is reported as not found.
