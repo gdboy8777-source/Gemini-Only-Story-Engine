@@ -159,6 +159,9 @@ public sealed class GeminiTtsClient
     public TimeSpan RetryBaseDelay { get; set; } = TimeSpan.FromSeconds(2);
     public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromSeconds(90);
 
+    /// <summary>Do not wait on a per-minute rate limit; let the caller switch to another key instead.</summary>
+    public bool FailFastOnRateLimit { get; set; }
+
     /// <summary>When the chosen model is reported as not found (404), try the other known models.</summary>
     public bool EnableModelFallback { get; set; } = true;
 
@@ -261,6 +264,7 @@ public sealed class GeminiTtsClient
             }
 
             if (!last.IsRetryable || attempt >= MaxAttempts - 1) break;
+            if (FailFastOnRateLimit && last.StatusCode == HttpStatusCode.TooManyRequests) break;
 
             var backoff = TimeSpan.FromMilliseconds(RetryBaseDelay.TotalMilliseconds * Math.Pow(2, attempt));
             var wait = last.RetryAfter is { } ra && ra > backoff ? ra : backoff;

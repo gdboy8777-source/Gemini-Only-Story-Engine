@@ -40,7 +40,7 @@ public partial class HelpWindow : Window
         Body("Turn a text script into a fully voiced audio story. Every character gets its own Gemini voice.");
 
         Sub("The 4 steps");
-        Body("1. Connect your free Gemini API key (top right → “API key”).\n" +
+        Body("1. Connect an API key (top right → “API keys”). A free Gemini key is enough to start.\n" +
              "2. Write your story on the left, or press “Open…” / “Sample”.\n" +
              "3. Check the voices on the right (▶ plays a preview), then press “Generate audio”.\n" +
              "4. Press “Export audio” and save it as MP3 or WAV.");
@@ -57,6 +57,13 @@ public partial class HelpWindow : Window
              "• “Chapter 1: …” and “Scene 2: …” are read by the Narrator, not treated as characters.\n" +
              "• Names can be in any language, e.g.  মারা: তুমি কি শুনেছ?");
 
+        Sub("More voices & several keys");
+        Body("• Open “🔑 API keys” and add as many Gemini keys as you like. When one runs out of quota (or is rejected) the app switches to the next key by itself.\n" +
+             "• Add an OpenAI or ElevenLabs key to unlock their voices. ElevenLabs loads every voice of your account (hundreds).\n" +
+             "• Click the voice button of a character to open the voice browser: search, filter by service or gender, and press ▶ Hear to listen first.\n" +
+             "• Characters can mix services (e.g. Narrator = Gemini, Mara = ElevenLabs). Parts with mixed services are created line by line.\n" +
+             "• Drag the thin bars between the panels to resize them. The character list scrolls when you have many characters.");
+
         Sub("Good to know");
         Body("• Your work is saved automatically. Pick older stories from the list at the top.\n" +
              "• If you change one line, only that part is generated again – the rest is reused.\n" +
@@ -67,7 +74,7 @@ public partial class HelpWindow : Window
              "• Press Ctrl+S to save, F5 to generate.");
 
         Sub("Problems?");
-        Body("• “API key rejected” – paste the key again (top right → API key).\n" +
+        Body("• “API key rejected” – remove it and add the key again (top right → API keys).\n" +
              "• “Rate limit / quota” – wait a minute, then press Generate again. Finished parts are never lost.\n" +
              "• Settings → “Open log file” shows technical details you can send to support.\n" +
              "• Reset everything: close the app and delete the folder  %LocalAppData%\\GeminiStoryEngine");
@@ -81,6 +88,12 @@ public partial class HelpWindow : Window
              "২. বাঁ দিকে গল্প লিখুন, অথবা “Open…” / “Sample” চাপুন।\n" +
              "৩. ডান দিকে প্রতিটি চরিত্রের ভয়েস দেখুন (▶ চাপলে ভয়েসটি শোনা যাবে), তারপর “Generate audio” চাপুন।\n" +
              "৪. “Export audio” চাপুন এবং MP3 বা WAV হিসেবে সেভ করুন।");
+
+        Sub("আরও ভয়েস ও একাধিক API key");
+        Body("• “API keys” থেকে যত খুশি Gemini key যোগ করুন – একটির কোটা শেষ হলে অ্যাপ নিজেই পরের key-তে চলে যায়।\n" +
+             "• OpenAI বা ElevenLabs key যোগ করলে তাদের সব ভয়েস ভয়েস-লিস্টে চলে আসে (ElevenLabs-এ শত শত ভয়েস)।\n" +
+             "• চরিত্রের ভয়েস-বাটনে ক্লিক করলে সার্চ করা যায় এমন তালিকা খোলে; ▶ Hear চেপে আগে শুনে নিন।\n" +
+             "• এক চরিত্রের জন্য Gemini, অন্যজনের জন্য OpenAI/ElevenLabs – মিশিয়ে ব্যবহার করা যায়।");
 
         Sub("কীভাবে লিখবেন");
         Code("মারা (ভয় পেয়ে): তুমি কি শব্দটা শুনেছ?\n" +

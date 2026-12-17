@@ -13,7 +13,7 @@
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button x:Name="SettingsButton" Content="⚙ Settings" Click="Settings_Click" />
-                    <Button x:Name="ApiKeyButton" Content="🔑 API key" Click="ApiKey_Click" />
+                    <Button x:Name="ApiKeyButton" Content="🔑 API keys" Click="ApiKey_Click" ToolTip="Add Gemini keys (several are used in turn), OpenAI or ElevenLabs keys to unlock more voices" />
                     <Button Content="❓ Help" Margin="0" Click="Help_Click" />
                 </StackPanel>
                 <TextBlock VerticalAlignment="Center" FontSize="18" FontWeight="Bold" Foreground="{StaticResource PrimaryBrush}">
@@ -116,33 +116,43 @@
                 </DockPanel>
             </Border>
 
+            <GridSplitter Grid.Column="1" Style="{StaticResource SplitterV}" Width="14" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ToolTip="Drag to make the script or the voices wider" />
+
             <!-- Cast + queue -->
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" MaxHeight="300" />
-                    <RowDefinition Height="12" />
-                    <RowDefinition Height="*" />
+                    <RowDefinition Height="3*" MinHeight="170" />
+                    <RowDefinition Height="14" />
+                    <RowDefinition Height="2*" MinHeight="150" />
                 </Grid.RowDefinitions>
+
+                <GridSplitter Grid.Row="1" Style="{StaticResource SplitterH}" Height="14" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" ToolTip="Drag to give more room to the characters or to the audio parts" />
 
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Top">
-                            <TextBlock Style="{StaticResource SectionTitle}" Text="🎭 Characters &amp; voices" />
+                            <DockPanel>
+                                <Button x:Name="AutoAssignButton" DockPanel.Dock="Right" Content="🎲 Auto-assign" Padding="10,4" Margin="8,0,0,0" Click="AutoAssign_Click"
+                                        ToolTip="Give every character a different Gemini voice" />
+                                <TextBlock Style="{StaticResource SectionTitle}" Text="🎭 Characters &amp; voices" VerticalAlignment="Center" />
+                            </DockPanel>
                             <TextBlock Style="{StaticResource Muted}" Margin="0,2,0,8"
-                                       Text="Characters appear automatically from your script. Pick a voice for each one and press ▶ to hear it." />
-                            <Grid Margin="10,0,10,4">
+                                       Text="Characters appear automatically from your script. Click a voice to search and choose from all voices, then press ▶ to hear it." />
+                            <Grid Margin="11,0,17,4">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="130" />
-                                    <ColumnDefinition Width="230" />
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="250" />
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="46" />
+                                    <ColumnDefinition Width="44" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="Character" Style="{StaticResource Muted}" />
                                 <TextBlock Grid.Column="1" Text="Voice" Style="{StaticResource Muted}" />
                                 <TextBlock Grid.Column="2" Text="How they speak (optional)" Style="{StaticResource Muted}" Margin="8,0,0,0" />
                             </Grid>
                         </StackPanel>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
                             <Grid>
                                 <ItemsControl x:Name="CastList">
                                     <ItemsControl.ItemTemplate>
@@ -152,17 +162,22 @@
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="120" />
-                                                        <ColumnDefinition Width="230" />
+                                                        <ColumnDefinition Width="250" />
                                                         <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="44" />
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                                ToolTip="{Binding Name}" Margin="0,0,8,0" />
-                                                    <ComboBox Grid.Column="1" ItemsSource="{x:Static core:VoiceCatalog.Infos}" DisplayMemberPath="Display"
-                                                              SelectedValuePath="Name" SelectedValue="{Binding Voice, Mode=TwoWay}" />
+                                                    <Button Grid.Column="1" Style="{StaticResource FieldButton}" Tag="{Binding}" Click="ChooseVoice_Click"
+                                                            ToolTip="Click to search and choose a voice">
+                                                        <DockPanel LastChildFill="True">
+                                                            <TextBlock DockPanel.Dock="Right" Text="▾" Margin="8,0,0,0" Foreground="{StaticResource MutedBrush}" />
+                                                            <TextBlock Text="{Binding VoiceDisplay}" TextTrimming="CharacterEllipsis" />
+                                                        </DockPanel>
+                                                    </Button>
                                                     <TextBox Grid.Column="2" Margin="8,0,0,0" Text="{Binding Style, UpdateSourceTrigger=PropertyChanged}"
                                                              ToolTip="Example: warmly and slowly · tired and grumpy · excited" />
-                                                    <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="▶" Tag="{Binding}" Click="PreviewVoice_Click"
+                                                    <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="▶" Tag="{Binding}" Click="PreviewVoice_Click" Width="38"
                                                             ToolTip="Hear this voice (uses one short request)" />
                                                 </Grid>
                                             </Border>

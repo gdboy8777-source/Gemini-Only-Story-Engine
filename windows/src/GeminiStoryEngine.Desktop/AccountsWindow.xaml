@@ -1,0 +1,111 @@
+<Window Style="{StaticResource AppWindow}" x:Class="GeminiStoryEngine.Desktop.AccountsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="API keys &amp; voice services" Width="900" Height="650" MinWidth="780" MinHeight="520"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <DockPanel Margin="18">
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+            <Button DockPanel.Dock="Right" Content="Close" Margin="0" Padding="22,8" IsCancel="True" IsDefault="True" Click="Close_Click" />
+            <Button x:Name="RefreshButton" DockPanel.Dock="Right" Content="↻ Reload ElevenLabs voices" Click="Refresh_Click" ToolTip="Fetch the latest voice list from your ElevenLabs account" />
+            <TextBlock x:Name="VoiceSummary" Style="{StaticResource Muted}" VerticalAlignment="Center" />
+        </DockPanel>
+
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Style="{StaticResource SectionTitle}" FontSize="18" Text="🔑 API keys &amp; voice services" />
+            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0"
+                       Text="Add as many keys as you like. Several Gemini keys are used one after another: when one runs out of quota the app switches to the next automatically. Adding an OpenAI or ElevenLabs key unlocks their voices in every voice list. Keys are stored encrypted for your Windows account only." />
+        </StackPanel>
+
+        <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="14" />
+                <ColumnDefinition Width="340" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Saved keys -->
+            <Border Style="{StaticResource Card}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource SectionTitle}" Text="Your keys" Margin="0,0,0,8" />
+                    <Grid>
+                        <ListBox x:Name="AccountList" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <ListBox.GroupStyle>
+                                <GroupStyle>
+                                    <GroupStyle.HeaderTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{StaticResource PrimaryBrush}" Margin="4,10,0,4" />
+                                        </DataTemplate>
+                                    </GroupStyle.HeaderTemplate>
+                                </GroupStyle>
+                            </ListBox.GroupStyle>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Focusable" Value="False" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <ContentPresenter />
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource SoftBorder}" Padding="10,8" Margin="0,0,0,6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0"
+                                                      Click="Toggle_Click" ToolTip="Use this key (untick to pause it without deleting it)" />
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding KeyTail}" Style="{StaticResource Muted}" FontFamily="Consolas" />
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Style="{StaticResource IconButton}" Content="🗑" Tag="{Binding}" Click="Remove_Click"
+                                                    Foreground="{StaticResource DangerBrush}" ToolTip="Remove this key" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="EmptyText" Style="{StaticResource Muted}" Margin="4,8" Visibility="Collapsed"
+                                   Text="No key yet. Add your first key on the right →" />
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- Add a key -->
+            <Border Grid.Column="2" Style="{StaticResource Card}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="Add a key" />
+
+                        <TextBlock Margin="0,12,0,4" FontWeight="SemiBold" Text="Service" />
+                        <ComboBox x:Name="ProviderBox" DisplayMemberPath="Name" SelectionChanged="ProviderBox_SelectionChanged" />
+                        <TextBlock x:Name="ProviderHelp" Style="{StaticResource Muted}" Margin="0,6,0,0" />
+                        <TextBlock Margin="0,6,0,0">
+                            <Hyperlink x:Name="KeyLink" RequestNavigate="Link_Navigate">Get a key</Hyperlink>
+                        </TextBlock>
+
+                        <TextBlock Margin="0,12,0,4" FontWeight="SemiBold" Text="Name (optional)" />
+                        <TextBox x:Name="LabelBox" ToolTip="Any name that helps you recognise the key, e.g. “Gmail 2”" />
+
+                        <TextBlock Margin="0,12,0,4" FontWeight="SemiBold" Text="API key" />
+                        <PasswordBox x:Name="KeyBox" Padding="8,7" />
+
+                        <TextBlock x:Name="ResultText" Margin="0,12,0,0" TextWrapping="Wrap" />
+
+                        <Button x:Name="AddButton" Content="Test &amp; add key" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0" Click="Add_Click" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>

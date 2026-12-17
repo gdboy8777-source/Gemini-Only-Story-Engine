@@ -19,6 +19,10 @@ public partial class SettingsWindow : Window
         ModelBox.ItemsSource = GeminiModels.Available;
         ModelBox.SelectedValue = settings.Model;
         if (ModelBox.SelectedItem == null) ModelBox.SelectedIndex = 0;
+        OpenAiModelBox.ItemsSource = OpenAiModels.Suggestions;
+        OpenAiModelBox.Text = settings.OpenAiModel;
+        ElevenModelBox.ItemsSource = ElevenLabsModels.Suggestions;
+        ElevenModelBox.Text = settings.ElevenModel;
         Mp3Box.ItemsSource = new[] { 96, 128, 192, 256, 320 };
         Mp3Box.SelectedItem = settings.Mp3Kbps;
         if (Mp3Box.SelectedItem == null) Mp3Box.SelectedItem = 128;
@@ -55,6 +59,8 @@ public partial class SettingsWindow : Window
             return;
         }
         _settings.Model = (string?)ModelBox.SelectedValue ?? GeminiModels.Default;
+        _settings.OpenAiModel = string.IsNullOrWhiteSpace(OpenAiModelBox.Text) ? OpenAiModels.Default : OpenAiModelBox.Text.Trim();
+        _settings.ElevenModel = string.IsNullOrWhiteSpace(ElevenModelBox.Text) ? ElevenLabsModels.Default : ElevenModelBox.Text.Trim();
         _settings.GapSeconds = gap;
         _settings.MaxChars = (int)maxChars;
         _settings.RequestDelaySeconds = delay;

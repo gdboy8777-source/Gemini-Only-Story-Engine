@@ -27,12 +27,30 @@ public sealed class CharacterRow : INotifyPropertyChanged
     private string _voice = "Kore";
     private string? _style;
 
+    /// <summary>Shared list of all voices, used to show a friendly name for the stored voice id.</summary>
+    public static VoiceRegistry? Registry { get; set; }
+
     public string Name { get; init; } = "";
 
     public string Voice
     {
         get => _voice;
-        set { if (_voice != value) { _voice = value; Raise(nameof(Voice)); } }
+        set
+        {
+            if (string.IsNullOrEmpty(value) || _voice == value) return;
+            _voice = value;
+            Raise(nameof(Voice));
+            Raise(nameof(VoiceDisplay));
+        }
+    }
+
+    public string VoiceDisplay
+    {
+        get
+        {
+            var option = Registry?.Find(_voice);
+            return option == null ? _voice : $"{ProviderInfo.Icon(option.Provider)}  {option.Display}";
+        }
     }
 
     public string? Style
@@ -40,6 +58,9 @@ public sealed class CharacterRow : INotifyPropertyChanged
         get => _style;
         set { if (_style != value) { _style = value; Raise(nameof(Style)); } }
     }
+
+    /// <summary>Re-reads the voice name (e.g. after the voice list finished loading).</summary>
+    public void RefreshDisplay() => Raise(nameof(VoiceDisplay));
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
@@ -127,6 +148,8 @@ public partial class MainWindow : Window
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
 
     private readonly StoryDatabase _db;
+    private readonly VoiceRegistry _registry = new();
+    private List<ApiAccount> _accounts = new();
     private AppSettings _settings;
     private IReadOnlyList<Character> _library;
     private readonly ObservableCollection<CharacterRow> _cast = new();
@@ -154,6 +177,10 @@ public partial class MainWindow : Window
         _db = new StoryDatabase(AppPaths.DatabasePath);
         _settings = AppSettings.Load(_db);
         _library = _db.GetCharacters();
+
+        CharacterRow.Registry = _registry;
+        ReloadAccounts();
+        LoadProviderVoices();
 
         CastList.ItemsSource = _cast;
         SegmentsList.ItemsSource = _segments;
@@ -194,8 +221,9 @@ public partial class MainWindow : Window
 
         UpdateKeyButton();
         UpdateBanner();
-        if (ApiKeyStore.Load() == null) SetStatus("Welcome! Connect your Gemini API key to get started (top right).");
+        if (_accounts.Count == 0) SetStatus("Welcome! Connect an API key to get started (top right).");
         else SetStatus("Ready.");
+        _ = RefreshElevenVoicesAsync();
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)
@@ -276,25 +304,66 @@ public partial class MainWindow : Window
         _debounce.Start();
     }
 
-    private void UpdateKeyButton() =>
-        ApiKeyButton.Content = ApiKeyStore.Load() == null ? "🔑 API key  (needed)" : "🔑 API key  ✔";
+    private void ReloadAccounts() => _accounts = AccountStore.LoadEffective();
+
+    /// <summary>Makes the voices of connected services (OpenAI built-ins, cached ElevenLabs list) selectable.</summary>
+    private void LoadProviderVoices()
+    {
+        if (_accounts.Any(a => a.Provider == TtsProvider.OpenAI)) _registry.AddVoices(OpenAiVoices.All);
+        if (_accounts.Any(a => a.Provider == TtsProvider.ElevenLabs)) _registry.AddVoices(VoiceCache.LoadEleven());
+    }
+
+    /// <summary>Quietly refreshes the ElevenLabs voice list in the background (new or cloned voices).</summary>
+    private async Task RefreshElevenVoicesAsync()
+    {
+        try
+        {
+            foreach (var account in _accounts.Where(a => a.Provider == TtsProvider.ElevenLabs && a.Enabled).ToList())
+            {
+                var voices = await new ElevenLabsClient(Http, account.Key, _settings.ElevenModel).ListVoicesAsync();
+                if (_registry.AddVoices(voices) > 0)
+                {
+                    foreach (var row in _cast) row.RefreshDisplay();
+                    VoiceCache.SaveEleven(_registry.Options.Where(o => o.Provider == TtsProvider.ElevenLabs && !o.Detail.StartsWith("not loaded", StringComparison.Ordinal)));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Refreshing ElevenLabs voices failed", ex);
+        }
+    }
+
+    private void UpdateKeyButton()
+    {
+        var active = _accounts.Count(a => a.Enabled);
+        ApiKeyButton.Content = active == 0 ? "🔑 API keys  (needed)" : $"🔑 API keys  ✔ {active}";
+    }
 
     private bool ShowApiKeyDialog()
     {
-        var dialog = new ApiKeyWindow(_settings.Model) { Owner = this };
-        var ok = dialog.ShowDialog() == true;
+        var dialog = new AccountsWindow(_settings, _registry) { Owner = this };
+        dialog.ShowDialog();
+        ReloadAccounts();
+        LoadProviderVoices();
+        foreach (var row in _cast) row.RefreshDisplay();
         UpdateKeyButton();
         UpdateBanner();
-        return ok;
+        return _accounts.Count > 0;
     }
 
-    private string? EnsureApiKey()
+    private bool EnsureAccounts()
     {
-        var key = ApiKeyStore.Load();
-        if (!string.IsNullOrEmpty(key)) return key;
+        if (_accounts.Any(a => a.Enabled)) return true;
         ShowApiKeyDialog();
-        return ApiKeyStore.Load();
+        return _accounts.Any(a => a.Enabled);
     }
+
+    private TtsRouter CreateRouter(int maxAttempts = 5) => new(Http, _accounts, _settings.RouterModels)
+    {
+        MaxAttempts = maxAttempts,
+        Notice = m => Dispatcher.BeginInvoke(() => SetStatus(m)),
+    };
 
     // ---------- Script, cast and segments ----------
 
@@ -333,8 +402,13 @@ public partial class MainWindow : Window
         {
             if (_cast.Any(c => c.Name.Equals(speaker, StringComparison.OrdinalIgnoreCase))) continue;
             var saved = _library.FirstOrDefault(c => c.Name.Equals(speaker, StringComparison.OrdinalIgnoreCase));
-            var row = new CharacterRow { Name = speaker, Voice = saved?.Voice ?? ChooseVoice(speaker), Style = saved?.Style };
-            row.PropertyChanged += (_, _) => { PersistCharacters(); MarkDirty(); };
+            var voice = saved?.Voice ?? ChooseVoice(speaker);
+            _registry.Ensure(voice);
+            var row = new CharacterRow { Name = speaker, Voice = voice, Style = saved?.Style };
+            row.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName is nameof(CharacterRow.Voice) or nameof(CharacterRow.Style)) { PersistCharacters(); MarkDirty(); }
+            };
             _cast.Add(row);
         }
         CastEmpty.Visibility = _cast.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -381,7 +455,7 @@ public partial class MainWindow : Window
 
         StatsText.Text = lines.Count == 0
             ? "Nothing written yet."
-            : $"{stats.Lines} lines · {stats.Words} words · {stats.Speakers} speaker(s) · about {stats.EstimatedDuration} of audio · {groups.Count} Gemini request(s)";
+            : $"{stats.Lines} lines · {stats.Words} words · {stats.Speakers} speaker(s) · about {stats.EstimatedDuration} of audio · {groups.Count} request(s)";
         UpdateSummary();
     }
 
@@ -418,7 +492,7 @@ public partial class MainWindow : Window
         var total = _segments.Count;
         var done = _segments.Count(s => s.Status == SegmentStatus.Done);
         if (_running) NextStepText.Text = "🎙 Creating your voices… you can leave this window open and do something else. The app waits automatically if Google asks it to slow down.";
-        else if (ApiKeyStore.Load() == null) NextStepText.Text = "👉 Step 1 – Connect your free Gemini API key: press “🔑 API key” at the top right. It takes one minute.";
+        else if (!_accounts.Any(a => a.Enabled)) NextStepText.Text = "👉 Step 1 – Connect an API key (a free Gemini key is enough): press “🔑 API keys” at the top right. It takes one minute.";
         else if (total == 0) NextStepText.Text = "✍ Step 2 – Write your story on the left (Name: dialogue), or press “✨ Sample” to see how it works.";
         else if (done == 0) NextStepText.Text = "🎭 Step 3 – Check the voices on the right (▶ plays a preview), then press “▶ Generate audio”.";
         else if (done < total) NextStepText.Text = $"⏳ {done} of {total} parts are ready. Press “▶ Generate audio” to create the rest.";
@@ -672,7 +746,7 @@ public partial class MainWindow : Window
 
     private void ApiKey_Click(object sender, RoutedEventArgs e)
     {
-        if (ShowApiKeyDialog()) SetStatus("API key saved (encrypted for this Windows account).");
+        if (ShowApiKeyDialog()) SetStatus($"{_accounts.Count(a => a.Enabled)} API key(s) active – saved encrypted for this Windows account.");
     }
 
     private void Settings_Click(object sender, RoutedEventArgs e)
@@ -695,37 +769,86 @@ public partial class MainWindow : Window
 
     // ---------- Voice preview ----------
 
-    private async void PreviewVoice_Click(object sender, RoutedEventArgs e)
+    private string SampleFor(string characterName)
     {
-        if (sender is not Button { Tag: CharacterRow row } button) return;
-        var key = EnsureApiKey();
-        if (string.IsNullOrEmpty(key)) return;
-
         var sample = ScriptParser.Parse(ScriptBox.Text)
-            .FirstOrDefault(l => l.Speaker.Equals(row.Name, StringComparison.OrdinalIgnoreCase))?.Text;
+            .FirstOrDefault(l => l.Speaker.Equals(characterName, StringComparison.OrdinalIgnoreCase))?.Text;
         if (string.IsNullOrWhiteSpace(sample)) sample = "Hello! This is how I sound in your story.";
-        if (sample.Length > 160) sample = sample[..160];
+        return sample.Length > 160 ? sample[..160] : sample;
+    }
 
-        button.IsEnabled = false;
-        SetStatus($"Creating a preview of {row.Voice}…");
+    /// <summary>Creates a short clip with the given voice and plays it. Returns a problem description, or null when playing.</summary>
+    private async Task<string?> PlayPreviewAsync(string voiceId, string? style, string sample)
+    {
+        var provider = VoiceIds.ProviderOf(voiceId);
+        var router = CreateRouter(3);
+        if (!router.Has(provider))
+        {
+            return $"No {ProviderInfo.Name(provider)} key yet – add one under “🔑 API keys”.";
+        }
         try
         {
-            var client = new GeminiTtsClient(Http, key, _settings.Model) { MaxAttempts = 3, Notice = m => Dispatcher.BeginInvoke(() => SetStatus(m)) };
-            var pcm = await client.SynthesizeTextAsync(sample, row.Voice, row.Style);
+            var pcm = await router.SynthesizeTextAsync(sample, voiceId, style);
             var path = Path.Combine(AppPaths.TempDir, $"voice-{Guid.NewGuid():N}.wav");
             await File.WriteAllBytesAsync(path, WavAudio.WrapPcm(pcm));
             PlayFile(path, 1);
-            SetStatus($"Playing the voice “{row.Voice}” for {row.Name}.");
+            return null;
         }
         catch (Exception ex)
         {
             Log.Error("Voice preview failed", ex);
-            SetStatus("Voice preview failed: " + ex.Message);
+            return "Voice preview failed: " + ex.Message;
+        }
+    }
+
+    private async void PreviewVoice_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: CharacterRow row } button) return;
+        if (!EnsureAccounts()) return;
+
+        button.IsEnabled = false;
+        var name = _registry.Find(row.Voice)?.Name ?? row.Voice;
+        SetStatus($"Creating a preview of {name}…");
+        try
+        {
+            var problem = await PlayPreviewAsync(row.Voice, row.Style, SampleFor(row.Name));
+            SetStatus(problem ?? $"Playing the voice “{name}” for {row.Name}.");
         }
         finally
         {
             button.IsEnabled = true;
         }
+    }
+
+    private void ChooseVoice_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: CharacterRow row }) return;
+        var picker = new VoicePickerWindow(row.Name, _registry, row.Voice,
+            async voice => await PlayPreviewAsync(voice.Id, row.Style, SampleFor(row.Name))) { Owner = this };
+        if (picker.ShowDialog() == true && picker.SelectedVoiceId is { } id)
+        {
+            _registry.Ensure(id);
+            row.Voice = id;
+            SetStatus($"{row.Name} now speaks with {_registry.Find(id)?.Name ?? id}.");
+        }
+    }
+
+    private void AutoAssign_Click(object sender, RoutedEventArgs e)
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in _cast)
+        {
+            var voice = VoiceCatalog.PickVoice(0, row.Name);
+            for (var i = 0; i < 64; i++)
+            {
+                var candidate = VoiceCatalog.PickVoice(i, row.Name);
+                voice = candidate;
+                if (!used.Contains(candidate) || row.Name.Equals(ScriptParser.Narrator, StringComparison.OrdinalIgnoreCase)) break;
+            }
+            used.Add(voice);
+            row.Voice = voice;
+        }
+        SetStatus("Every character now has a different Gemini voice.");
     }
 
     // ---------- Generation ----------
@@ -738,6 +861,7 @@ public partial class MainWindow : Window
         TitleBox.IsReadOnly = running;
         StoryCombo.IsEnabled = !running;
         CastList.IsEnabled = !running;
+        AutoAssignButton.IsEnabled = !running;
         SettingsButton.IsEnabled = !running;
         UpdateSummary();
     }
@@ -772,8 +896,7 @@ public partial class MainWindow : Window
             SetStatus("Write or open a script first.");
             return;
         }
-        var apiKey = EnsureApiKey();
-        if (string.IsNullOrEmpty(apiKey)) return;
+        if (!EnsureAccounts()) return;
 
         StopPlayback();
         PersistStory();
@@ -787,16 +910,25 @@ public partial class MainWindow : Window
         }
 
         var library = CurrentLibrary();
+        var router = CreateRouter();
+        var missing = router.MissingProviders(targets.SelectMany(t => t.Group.Speakers).Distinct()
+            .Select(speaker => TtsRouter.VoiceFor(library, speaker)));
+        if (missing.Count > 0)
+        {
+            var names = string.Join(" and ", missing.Select(ProviderInfo.Name));
+            SetStatus($"Missing {names} key.");
+            MessageBox.Show(this,
+                $"Some characters use {names} voices, but no {names} key is connected.\n\nOpen “🔑 API keys” and add one, or choose another voice for those characters.",
+                "Gemini-Only Story Engine", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowApiKeyDialog();
+            return;
+        }
         var audioDir = AppPaths.AudioDir(_storyId);
         var rows = _segments.ToDictionary(s => s.Group.Position);
         var alreadyDone = _segments.Count(s => s.Status == SegmentStatus.Done);
         var total = _segments.Count;
         string? fatalMessage = null;
 
-        var client = new GeminiTtsClient(Http, apiKey, _settings.Model)
-        {
-            Notice = m => Dispatcher.BeginInvoke(() => SetStatus(m)),
-        };
         var queue = new GenerationQueue { MinInterval = TimeSpan.FromSeconds(_settings.RequestDelaySeconds) };
 
         _cts = new CancellationTokenSource();
@@ -818,7 +950,7 @@ public partial class MainWindow : Window
         {
             results = await queue.RunAsync(
                 targets.Select(t => t.Group).ToList(),
-                (group, ct) => client.SynthesizeAsync(group, library, ct),
+                (group, ct) => router.SynthesizeAsync(group, library, ct),
                 progress,
                 _cts.Token,
                 async r =>

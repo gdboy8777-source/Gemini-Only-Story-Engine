@@ -7,7 +7,7 @@ Write `Name: dialogue`, give every character a voice, press one button, export a
 
 | | |
 |---|---|
-| **Current version** | `0.3.0` |
+| **Current version** | `0.4.0` |
 | **Windows desktop app** | Windows 10 / 11 (x64) – installer or portable ZIP, nothing else to install |
 | **Web companion** | Next.js + PostgreSQL (optional, for running in a browser) |
 | **Download** | [Releases page](../../releases) |
@@ -21,7 +21,7 @@ Write `Name: dialogue`, give every character a voice, press one button, export a
    *(No admin rights, no Visual Studio, no .NET install needed – everything is included.)*
    Prefer no installation? Download **`GeminiOnlyStoryEngine-Portable-<version>-win-x64.zip`**, unzip it anywhere and run `GeminiStoryEngine.exe`.
 3. Start **Gemini-Only Story Engine** from the Start menu.
-4. Press **🔑 API key**, paste your free key from <https://aistudio.google.com/apikey> and press *Test & save*.
+4. Press **🔑 API keys**, paste your free key from <https://aistudio.google.com/apikey> and press *Test & add key*. You can add several keys (and OpenAI / ElevenLabs keys for more voices).
 5. Press **✨ Sample**, then **▶ Generate audio**, then **💾 Export audio…** – that's the whole workflow.
 
 > **Good to know**
@@ -33,7 +33,7 @@ Write `Name: dialogue`, give every character a voice, press one button, export a
 ### 🇧🇩 বাংলায় ইনস্টল গাইড
 1. **Releases** পাতা থেকে নতুন ভার্সনের `GeminiOnlyStoryEngine-Setup-….exe` ডাউনলোড করে ডাবল-ক্লিক করুন (অন্য কিছু ইনস্টল করতে হবে না)।
 2. Start menu থেকে **Gemini-Only Story Engine** খুলুন।
-3. **🔑 API key** চাপুন → <https://aistudio.google.com/apikey> থেকে বিনামূল্যের key নিয়ে বসান।
+3. **🔑 API keys** চাপুন → <https://aistudio.google.com/apikey> থেকে বিনামূল্যের key নিয়ে বসান (একাধিক key যোগ করা যায়; OpenAI/ElevenLabs key দিলে আরও ভয়েস পাবেন)।
 4. **✨ Sample → বাংলা নমুনা** চাপুন, তারপর **▶ Generate audio**, শেষে **💾 Export audio…**।
 5. Windows SmartScreen সতর্ক করলে **More info → Run anyway** চাপুন (ইনস্টলারে ডিজিটাল সাইন নেই)।
 
@@ -88,7 +88,7 @@ It is designed for **local use** (no login). Do not expose it to the internet.
 ```powershell
 dotnet test windows/GeminiStoryEngine.sln -c Release
 ./windows/scripts/run-from-source.ps1                 # run the app (or double-click Run-From-Source.bat)
-./windows/scripts/build-installer.ps1 -Version 0.3.0  # installer + portable ZIP (needs Inno Setup 6)
+./windows/scripts/build-installer.ps1 -Version 0.4.0  # installer + portable ZIP (needs Inno Setup 6)
 ```
 
 **Web:** `npm test` (engine unit tests), `npx tsc --noEmit`, `npm run build`.
@@ -96,7 +96,7 @@ dotnet test windows/GeminiStoryEngine.sln -c Release
 ## 🚀 Releasing
 
 ```bash
-git tag v0.3.0 && git push origin v0.3.0
+git tag v0.4.0 && git push origin v0.4.0
 ```
 
 `release.yml` builds, runs all tests, produces the installer, portable ZIP and `SHA256SUMS.txt`, and only then creates the GitHub Release.

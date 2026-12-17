@@ -4,6 +4,23 @@ All notable changes are documented here. This project uses [Semantic Versioning]
 
 ## [Unreleased]
 
+## [0.4.0] - Scrolling fix, several API keys and more voices
+
+### Fixed
+- **Characters list could not be scrolled** when a story had many characters (the list was clipped instead of scrolling). The right-hand side now uses a proper layout: the characters and the audio parts each scroll, and a drag handle between them (and between the script and the voices) lets you decide how much room each gets.
+- Voice drop-down lists with 30+ voices were hard to use; replaced by a searchable voice browser.
+
+### Added
+- **Multiple API keys**: add as many Gemini keys as you like under *🔑 API keys*. A key that is rejected, out of daily quota or rate limited is skipped automatically and the next key takes over. Keys can be paused without deleting them. Old single keys are migrated.
+- **More voice services**: OpenAI (13 voices) and ElevenLabs (every voice of your account, loaded and cached when the key is added). Characters can mix services; mixed parts are generated line by line.
+- **Voice browser**: search by name or trait, filter by service and gender, preview any voice with *▶ Hear* before choosing it.
+- **🎲 Auto-assign** gives every character a different voice.
+- Settings: choose the OpenAI and ElevenLabs model.
+- Unit tests for key rotation, request building, voice parsing and routing.
+
+### Changed
+- Keys are now stored together, encrypted with Windows DPAPI (`accounts.bin`).
+
 ## [0.3.0] - Reliability, current Gemini models and a friendlier UI
 
 ### Fixed
