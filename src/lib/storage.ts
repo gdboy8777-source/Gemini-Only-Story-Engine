@@ -5,7 +5,7 @@ const AUDIO_DIR = path.join(process.cwd(), ".data", "audio");
 
 export async function saveAudio(name: string, data: Buffer): Promise<string> {
   await mkdir(AUDIO_DIR, { recursive: true });
-  await writeFile(path.join(AUDIO_DIR, name), data);
+  await writeFile(path.join(AUDIO_DIR, path.basename(name)), data);
   return name;
 }
 

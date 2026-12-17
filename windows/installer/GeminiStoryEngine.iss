@@ -7,6 +7,10 @@
   #define MyAppVersion "0.1.0"
 #endif
 
+#ifndef MyAppVersionNumeric
+  #define MyAppVersionNumeric "0.2.0"
+#endif
+
 #define MyAppName "Gemini-Only Story Engine"
 #define MyAppExe "GeminiStoryEngine.exe"
 
@@ -28,12 +32,19 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 UninstallDisplayIcon={app}\{#MyAppExe}
+SetupIconFile=..\src\GeminiStoryEngine.Desktop\Assets\app.ico
+AppMutex=GeminiOnlyStoryEngine.SingleInstance
+CloseApplications=yes
+ShowLanguageDialog=no
+AppPublisherURL=https://github.com/gdboy8777-source/Gemini-Only-Story-Engine
+VersionInfoVersion={#MyAppVersionNumeric}
+MinVersion=10.0.17763
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
 
 [Files]
 Source: "..\artifacts\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

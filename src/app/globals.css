@@ -1,1 +1,22 @@
 @import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  font-family: ui-sans-serif, system-ui, "Segoe UI", "Nirmala UI", "Noto Sans Bengali", sans-serif;
+  background:
+    radial-gradient(1200px 500px at 10% -10%, rgba(99, 102, 241, 0.18), transparent 60%),
+    radial-gradient(900px 400px at 100% 0%, rgba(168, 85, 247, 0.12), transparent 55%),
+    #020617;
+}
+
+textarea,
+input {
+  font-family: inherit;
+}
+
+::selection {
+  background: rgba(99, 102, 241, 0.5);
+}

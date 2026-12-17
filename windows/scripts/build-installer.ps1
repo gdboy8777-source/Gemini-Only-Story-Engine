@@ -35,10 +35,13 @@ if (-not $iscc) {
 if (-not $iscc) { throw "Inno Setup (ISCC.exe) was not found. Install it from https://jrsoftware.org/isinfo.php" }
 
 Write-Host "Building installer with $iscc ..."
-& $iscc "/DMyAppVersion=$DisplayVersion" (Join-Path $root "installer/GeminiStoryEngine.iss")
+& $iscc "/DMyAppVersion=$DisplayVersion" "/DMyAppVersionNumeric=$Version" (Join-Path $root "installer/GeminiStoryEngine.iss")
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 
 $zip = Join-Path $artifacts "GeminiOnlyStoryEngine-Portable-$DisplayVersion-win-x64.zip"
 Compress-Archive -Path (Join-Path $publish "*") -DestinationPath $zip
+$sums = Get-ChildItem -Path @((Join-Path $artifacts "installer\*"), (Join-Path $artifacts "*")) -File -Include *.exe, *.zip |
+    ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+$sums | Set-Content (Join-Path $artifacts "SHA256SUMS.txt") -Encoding ascii
 Write-Host "Done:"
 Get-ChildItem (Join-Path $artifacts "installer"), $artifacts -File | ForEach-Object { Write-Host " - $($_.FullName)" }

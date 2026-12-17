@@ -1,12 +1,14 @@
 {
-  "name": "nextjs-postgresql-template",
+  "name": "gemini-only-story-engine",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/engine.test.mjs",
+    "db:push": "drizzle-kit push"
   },
   "dependencies": {
     "dotenv": "17.3.1",
@@ -28,5 +30,9 @@
     "postcss": "8.5.23",
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3"
+  },
+  "version": "0.2.0",
+  "engines": {
+    "node": ">=22.6"
   }
 }

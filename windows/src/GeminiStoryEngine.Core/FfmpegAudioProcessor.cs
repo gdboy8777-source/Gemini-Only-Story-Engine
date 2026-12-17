@@ -10,9 +10,30 @@ public sealed class FfmpegAudioProcessor
 {
     public string FfmpegPath { get; }
 
-    public FfmpegAudioProcessor(string ffmpegPath = "ffmpeg")
+    public FfmpegAudioProcessor(string? ffmpegPath = null)
     {
-        FfmpegPath = ffmpegPath;
+        FfmpegPath = ffmpegPath ?? Locate();
+    }
+
+    /// <summary>Finds ffmpeg next to the app, in common install folders, or falls back to the PATH.</summary>
+    public static string Locate()
+    {
+        var exe = OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";
+        var candidates = new List<string>
+        {
+            Path.Combine(AppContext.BaseDirectory, exe),
+            Path.Combine(AppContext.BaseDirectory, "ffmpeg", exe),
+            Path.Combine(AppContext.BaseDirectory, "ffmpeg", "bin", exe),
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            candidates.Add(Path.Combine(programFiles, "ffmpeg", "bin", exe));
+            candidates.Add(Path.Combine(userProfile, "scoop", "shims", exe));
+            candidates.Add(Path.Combine(Environment.GetEnvironmentVariable("ChocolateyInstall") ?? @"C:\ProgramData\chocolatey", "bin", exe));
+        }
+        return candidates.FirstOrDefault(File.Exists) ?? "ffmpeg";
     }
 
     public static IReadOnlyList<string> BuildArguments(string inputWav, string output, bool normalize = true)

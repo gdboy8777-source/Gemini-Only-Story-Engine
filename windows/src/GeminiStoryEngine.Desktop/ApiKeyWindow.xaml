@@ -1,16 +1,23 @@
-<Window x:Class="GeminiStoryEngine.Desktop.ApiKeyWindow"
+<Window Style="{StaticResource AppWindow}" x:Class="GeminiStoryEngine.Desktop.ApiKeyWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Gemini API key" Width="460" Height="210"
-        WindowStartupLocation="CenterOwner" ResizeMode="NoResize">
-    <StackPanel Margin="16">
-        <TextBlock TextWrapping="Wrap"
-                   Text="Paste your Gemini API key from Google AI Studio (aistudio.google.com/apikey). It is stored encrypted for your Windows account only." />
-        <PasswordBox x:Name="KeyBox" Margin="0,12,0,0" Padding="4" />
+        Title="Gemini API key" Width="520" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="22">
+        <TextBlock Style="{StaticResource SectionTitle}" Text="Connect your Gemini API key" />
+        <TextBlock Style="{StaticResource Muted}" Margin="0,8,0,0"
+                   Text="The app uses Google's Gemini to create the voices. You need your own free key. It is stored encrypted for your Windows account only and is never uploaded anywhere except to Google." />
+        <TextBlock Margin="0,8,0,0">
+            <Hyperlink NavigateUri="https://aistudio.google.com/apikey" RequestNavigate="Link_Navigate">1. Click here to get a free key (Google AI Studio)</Hyperlink>
+        </TextBlock>
+        <TextBlock Margin="0,2,0,0" Style="{StaticResource Muted}" Text="2. Copy the key, paste it below, then press “Test &amp; save”." />
+        <TextBlock x:Name="CurrentKeyText" Margin="0,10,0,0" Style="{StaticResource Muted}" />
+        <PasswordBox x:Name="KeyBox" Margin="0,8,0,0" Padding="8,7" />
+        <TextBlock x:Name="ResultText" Margin="0,10,0,0" TextWrapping="Wrap" />
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button Content="Remove saved key" Padding="12,4" Margin="0,0,8,0" Click="Clear_Click" />
-            <Button Content="Save" Padding="16,4" Margin="0,0,8,0" IsDefault="True" Click="Save_Click" />
-            <Button Content="Cancel" Padding="12,4" IsCancel="True" />
+            <Button x:Name="ClearButton" Content="Remove saved key" Click="Clear_Click" />
+            <Button x:Name="SaveButton" Content="Test &amp; save" Style="{StaticResource PrimaryButton}" IsDefault="True" Click="Save_Click" />
+            <Button Content="Close" Margin="0" IsCancel="True" />
         </StackPanel>
     </StackPanel>
 </Window>

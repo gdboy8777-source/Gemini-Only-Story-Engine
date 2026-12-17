@@ -60,3 +60,4 @@ jobs:
           files: |
             windows/artifacts/installer/GeminiOnlyStoryEngine-Setup-${{ steps.ver.outputs.version }}.exe
             windows/artifacts/GeminiOnlyStoryEngine-Portable-${{ steps.ver.outputs.version }}-win-x64.zip
+            windows/artifacts/SHA256SUMS.txt

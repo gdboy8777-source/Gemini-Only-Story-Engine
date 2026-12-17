@@ -13,7 +13,7 @@ export async function GET(_req: Request, { params }: Ctx) {
   if (!seg?.audioFile) return Response.json({ error: "No audio" }, { status: 404 });
   try {
     const data = await readAudio(seg.audioFile);
-    return new Response(new Uint8Array(data), { headers: { "Content-Type": "audio/wav" } });
+    return new Response(new Uint8Array(data), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store" } });
   } catch {
     return Response.json({ error: "Audio file missing" }, { status: 404 });
   }

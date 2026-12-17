@@ -23,28 +23,34 @@ public static class SmartGrouper
             if (items.Count == 0) return;
             var multi = speakers.Count > 1;
             var text = string.Join("\n", items.Select(i => Format(i, multi)));
-            groups.Add(new SegmentGroup(groups.Count, speakers.ToArray(), text));
+            groups.Add(new SegmentGroup(groups.Count, speakers.ToArray(), text) { Lines = items.ToArray() });
             items.Clear();
             speakers.Clear();
             size = 0;
         }
 
-        foreach (var line in lines)
+        foreach (var original in lines)
         {
+            var line = original;
             var budget = Math.Max(50, options.MaxChars - line.Speaker.Length - 4);
             foreach (var chunk in SplitLongText(line.Text, budget))
             {
                 var cost = chunk.Length + line.Speaker.Length + 2;
-                var known = speakers.Contains(line.Speaker, StringComparer.OrdinalIgnoreCase);
+                var existing = speakers.FirstOrDefault(s => s.Equals(line.Speaker, StringComparison.OrdinalIgnoreCase));
+                var known = existing != null;
                 var speakerCount = known ? speakers.Count : speakers.Count + 1;
 
                 if (items.Count > 0 && (size + cost > options.MaxChars || speakerCount > options.MaxSpeakers))
                 {
                     Flush();
+                    existing = null;
                     known = false;
                 }
-                if (!known) speakers.Add(line.Speaker);
-                items.Add(line with { Text = chunk });
+                // Always reuse the spelling already registered for this request so the speaker labels
+                // in the text exactly match the speaker names in the voice configuration.
+                var speaker = existing ?? line.Speaker;
+                if (!known) speakers.Add(speaker);
+                items.Add(line with { Speaker = speaker, Text = chunk });
                 size += cost;
             }
         }
@@ -64,7 +70,8 @@ public static class SmartGrouper
             current = "";
         }
 
-        foreach (var sentence in Regex.Split(text, @"(?<=[.!?…])\s+"))
+        // Sentence ends: . ! ? … and the Bengali/Hindi danda (।) and double danda (॥).
+        foreach (var sentence in Regex.Split(text, @"(?<=[.!?…।॥])\s+"))
         {
             if (sentence.Length > max)
             {
