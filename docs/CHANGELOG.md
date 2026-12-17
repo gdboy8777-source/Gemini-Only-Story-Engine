@@ -4,6 +4,21 @@ All notable changes to the Gemini-Only Story Engine. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are
 calendrical where meaningful.
 
+## [0.2.2] — 2026-12-16 — Startup reliability on real Windows machines
+
+### Fixed
+- Startup failure reports now include the actual PostgreSQL output, exit
+  code and the `startup-log.txt` path (previously the error dialog said only
+  "see its output above" with nothing shown).
+- The app de-elevates BEFORE touching the database (PostgreSQL refuses
+  administrative tokens): relaunch via a least-privilege scheduled task
+  (robust with spaces in user names such as `C:\Users\istiak ali\…`),
+  runas SAFER fallback; single-instance lock prevents two copies fighting
+  over the database.
+- Stale `postmaster.pid` from interrupted sessions is detected (tasklist
+  liveness check) and cleared before starting PostgreSQL.
+- Log renamed to `startup-log.txt` (written next to the exe for support).
+
 ## [0.2.1] — 2026-12-16 — Native Windows Desktop Application
 
 ### Added

@@ -20,13 +20,13 @@ function Warn($m) { Write-Host "::warning::$m"; Write-Host $m }
 function Fail($m) {
     Write-Host "::error::$m"
     # Surface the app's own log as annotations for remote diagnosis.
-    foreach ($logPath in @((Join-Path $script:appDir "smoke-log.txt"))) {
+    foreach ($logPath in @((Join-Path $script:appDir "startup-log.txt"))) {
         if (Test-Path $logPath) {
             $tail = (Get-Content $logPath | Select-Object -Last 12) -join " | "
             if ($tail.Length -gt 3500) { $tail = $tail.Substring($tail.Length - 3500) }
             Write-Host "::error::app log tail: $tail"
         } else {
-            Write-Host "::error::no smoke-log.txt next to the exe — the process never started"
+            Write-Host "::error::no startup-log.txt next to the exe — the process never started"
         }
     }
     Write-Host "FAIL: $m"
@@ -70,7 +70,7 @@ Note "Install OK (server + runtime + embedded PostgreSQL present)"
 $env:PATH = "C:\Windows\System32;C:\Windows"
 
 function Get-Activity {
-    if (Test-Path (Join-Path $appDir "smoke-log.txt")) { return $true }
+    if (Test-Path (Join-Path $appDir "startup-log.txt")) { return $true }
     foreach ($r in $resultCandidates) { if (Test-Path $r) { return $true } }
     if (Get-Process GeminiStoryStudio -ErrorAction SilentlyContinue) { return $true }
     return $false

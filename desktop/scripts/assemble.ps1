@@ -10,7 +10,7 @@
   Run from anywhere:  ./desktop/scripts/assemble.ps1 -Version 0.2.1
 #>
 param(
-    [string]$Version = "0.2.1",
+    [string]$Version = "0.2.2",
     [string]$ElectronVersion = ""   # empty = latest stable from GitHub
 )
 

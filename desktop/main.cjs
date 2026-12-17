@@ -17,6 +17,12 @@
  *     pgdata\            embedded PostgreSQL cluster (projects, voices, jobs…)
  *     storage\           generated audio and exports
  *     secrets\api-key.enc  DPAPI-encrypted Gemini API key
+ *
+ * Failure handling: PostgreSQL refuses administrative tokens and needs a clean
+ * data directory. The shell (1) refuses to run elevated — it relaunches itself
+ * as a normal user via a least-privilege scheduled task, (2) clears stale
+ * postmaster.pid files from interrupted sessions, (3) reports every failure
+ * with the actual PostgreSQL output and a log file path.
  */
 
 const { app, BrowserWindow, dialog, ipcMain, safeStorage } = require("electron");
@@ -24,7 +30,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const net = require("node:net");
 const http = require("node:http");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 
 const PRODUCT = "GeminiStoryStudio";
 const isSmoke = process.argv.includes("--smoke-test");
@@ -47,6 +53,10 @@ app.setName(PRODUCT);
 app.setAppUserModelId("com.gdboy8777.geministorystudio");
 if (isSmoke) app.disableHardwareAcceleration();
 
+/* Single instance: a second launch focuses the first window instead of
+ * fighting over the database. Relaunch/smoke processes bypass the lock. */
+const hasLock = isSmoke || isRelaunch ? true : app.requestSingleInstanceLock();
+
 let pg = null;
 let pgPort = 0;
 let serverProc = null;
@@ -61,7 +71,7 @@ let shuttingDown = false;
 // of the environment the process was launched with.
 const EXE_DIR = path.dirname(process.execPath);
 const RESULT_FALLBACK = path.join(EXE_DIR, "smoke-result.json");
-const LOG_FILE = path.join(EXE_DIR, "smoke-log.txt");
+const LOG_FILE = path.join(EXE_DIR, "startup-log.txt");
 
 function log(...args) {
   const line = `[gemini-story-studio] ${args.join(" ")}`;
@@ -84,16 +94,10 @@ function writeSmokeResult(obj) {
   }
 }
 
-process.on("uncaughtException", (e) => {
-  log("uncaught exception:", String((e && e.stack) || e));
-  if (isSmoke) {
-    writeSmokeResult({ ok: false, error: `uncaught: ${String((e && e.message) || e)}` });
-  }
-  shutdown().then(() => app.exit(1));
-});
-process.on("unhandledRejection", (e) => {
-  log("unhandled rejection:", String(e));
-});
+function tail(text, max = 1200) {
+  const t = String(text || "");
+  return t.length > max ? t.slice(-max) : t;
+}
 
 function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -141,6 +145,62 @@ async function waitForHealth(port, timeoutMs = 120_000) {
   return false;
 }
 
+/* ------------------------------------------------------------- elevation */
+
+function isProcessElevated() {
+  try {
+    const r = spawnSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+      ],
+      { encoding: "utf8", timeout: 15_000, windowsHide: true },
+    );
+    return /true/i.test(String(r.stdout || ""));
+  } catch {
+    return false; // cannot tell — assume normal
+  }
+}
+
+/**
+ * Relaunch this app as a normal (non-elevated) user. PostgreSQL refuses
+ * administrative tokens, and so do several Windows file/permission paths.
+ * Primary mechanism: a least-privilege scheduled task (robust with spaces in
+ * the install path). Fallback: runas SAFER Basic User.
+ */
+function relaunchUnelevated() {
+  const command = `"${process.execPath}" --relaunched-unelevated${isSmoke ? " --smoke-test" : ""}`;
+  log("RELAPUNCH: launching a non-elevated instance:", command);
+  let method = "schtasks";
+  try {
+    const create = spawnSync(
+      "schtasks",
+      ["/create", "/tn", "GeminiStoryStudio-deelevate", "/tr", command, "/sc", "once", "/st", "00:00", "/rl", "limited", "/f"],
+      { encoding: "utf8", timeout: 15_000, windowsHide: true },
+    );
+    if (create.status !== 0) throw new Error(String(create.stderr || create.stdout || create.status));
+    const run = spawnSync("schtasks", ["/run", "/tn", "GeminiStoryStudio-deelevate"], {
+      encoding: "utf8",
+      timeout: 15_000,
+      windowsHide: true,
+    });
+    if (run.status !== 0) throw new Error(String(run.stderr || run.stdout || run.status));
+    // Clean up the helper task shortly after it starts.
+    setTimeout(() => {
+      spawnSync("schtasks", ["/delete", "/tn", "GeminiStoryStudio-deelevate", "/f"], { windowsHide: true });
+    }, 60_000).unref();
+  } catch (e) {
+    log("schtasks relaunch failed:", String((e && e.message) || e), "— falling back to runas");
+    method = "runas";
+    spawn("runas", ["/trustlevel:0x20000", command], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  }
+  log("relaunch dispatched via", method);
+  setTimeout(() => app.exit(0), 2_500);
+}
+
 /* ------------------------------------------------------------- API key I/O */
 
 function loadApiKey() {
@@ -173,12 +233,37 @@ function isPostgresAdminRefusal() {
   return /administrative permission/i.test(postgresOutput);
 }
 
+function clearStalePidFile() {
+  const pidFile = path.join(PG_DATA, "postmaster.pid");
+  if (!fs.existsSync(pidFile)) return;
+  const pid = parseInt(fs.readFileSync(pidFile, "utf8").split(/\r?\n/)[0], 10);
+  let alive = false;
+  if (Number.isFinite(pid) && pid > 0) {
+    try {
+      const r = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/NH"], { encoding: "utf8", timeout: 10_000, windowsHide: true });
+      const out = String(r.stdout || "");
+      alive = /\d{3,}/.test(out) && !/No tasks/i.test(out);
+    } catch {
+      alive = true; // cannot tell — keep the file (safe side)
+    }
+  }
+  if (alive) {
+    throw new Error(
+      `A PostgreSQL instance (pid ${pid}) is already using ${PG_DATA}. ` +
+        `Close any other GeminiStoryStudio windows and try again.`,
+    );
+  }
+  log("removing stale postmaster.pid (pid", pid, "is not running)");
+  fs.unlinkSync(pidFile);
+}
+
 async function startDatabase() {
   // The package is __esModule with a default export — unwrap it for both
   // require() and import() shapes.
   const epModule = require("embedded-postgres");
   const EmbeddedPostgres = epModule.default ?? epModule;
   fs.mkdirSync(PG_DATA, { recursive: true });
+  clearStalePidFile();
   pgPort = await getFreePort();
   pg = new EmbeddedPostgres({
     databaseDir: PG_DATA,
@@ -207,6 +292,7 @@ async function startDatabase() {
       log("reusing existing database cluster");
     } else if (/administrative permission|not permitted/i.test(msg) && process.platform === "win32" && !isRelaunch) {
       relaunchUnelevated();
+      return false;
     } else {
       throw e;
     }
@@ -215,14 +301,18 @@ async function startDatabase() {
   try {
     await pg.start();
   } catch (e) {
-    // PostgreSQL refuses administrative tokens. If the user launched us from
-    // an elevated shell, relaunch ourselves as a normal user (requirement:
-    // automatic backend management on any Windows account).
+    const exitCode = pg && pg.process ? pg.process.exitCode : null;
+    const signalCode = pg && pg.process ? pg.process.signalCode : null;
+    log("postgres exited: code =", exitCode, "| signal =", signalCode);
+    // PostgreSQL refuses administrative tokens. Relaunch as a normal user.
     if (isPostgresAdminRefusal() && process.platform === "win32" && !isRelaunch) {
       relaunchUnelevated();
       return false;
     }
-    throw new Error(`postgres failed to start (see its output above): ${String((e && e.message) || e || "process exited early")}`);
+    throw new Error(
+      `PostgreSQL could not start (exit code ${exitCode}, signal ${signalCode}).\n\n` +
+        `PostgreSQL output:\n${tail(postgresOutput) || "(no output captured)"}`,
+    );
   }
   log("postgres started");
   try {
@@ -232,15 +322,6 @@ async function startDatabase() {
     log("database already exists:", DB_NAME);
   }
   return true;
-}
-
-function relaunchUnelevated() {
-  log("RELAPUNCH: running elevated — PostgreSQL refuses administrative tokens; relaunching as a normal user…");
-  const quoted = `"${process.execPath}" --relaunched-unelevated${isSmoke ? " --smoke-test" : ""}`;
-  spawn("runas", ["/trustlevel:0x20000", quoted], { detached: true, stdio: "ignore" }).unref();
-  // Give the child a moment, then exit. The relaunched instance writes the
-  // smoke result — do not write one here (it would shadow the real outcome).
-  setTimeout(() => app.exit(0), 1500);
 }
 
 function startServer() {
@@ -360,6 +441,17 @@ ipcMain.handle("desktop:clearKey", async () => {
 
 async function boot() {
   log("boot: dataRoot =", DATA_ROOT, "| LOCALAPPDATA =", process.env.LOCALAPPDATA || "(unset)", "| exeDir =", EXE_DIR);
+  log("boot: argv =", JSON.stringify(process.argv));
+
+  // Refuse to run elevated: PostgreSQL rejects administrative tokens, and
+  // running as Administrator breaks per-user file permissions. Relaunch as
+  // a normal user before touching the database.
+  if (process.platform === "win32" && !isRelaunch && isProcessElevated()) {
+    log("boot: running with an elevated token — de-elevating before start");
+    relaunchUnelevated();
+    return false;
+  }
+
   fs.mkdirSync(DATA_ROOT, { recursive: true });
   fs.mkdirSync(STORAGE_DIR, { recursive: true });
 
@@ -370,16 +462,15 @@ async function boot() {
   const dbStarted = await startDatabase();
   if (dbStarted === false) {
     log("relaunching unelevated — parent exiting");
-    return;
+    return false;
   }
   log("database ready");
   await startServer();
   log("server process spawned");
-
   const healthy = await waitForHealth(appPort);
-  if (!healthy) throw new Error(`Studio server failed to start on port ${appPort}.`);
+  if (!healthy) throw new Error(`Studio server failed to start on port ${appPort}. See ${LOG_FILE}`);
   log("server healthy");
-  log("backend ready on port", appPort, "| key configured:", Boolean(apiKey));
+  return true;
 }
 
 async function runSmokeTest() {
@@ -453,7 +544,20 @@ async function runSmokeTest() {
   }
 }
 
+app.on("second-instance", () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
+
 app.whenReady().then(async () => {
+  if (!hasLock) {
+    log("another instance is already running — exiting");
+    app.quit();
+    return;
+  }
   if (isSmoke) {
     setTimeout(() => {
       writeSmokeResult({ ok: false, error: "smoke timeout (300s)" });
@@ -461,7 +565,8 @@ app.whenReady().then(async () => {
     }, 300_000).unref();
   }
   try {
-    await boot();
+    const started = await boot();
+    if (started === false) return; // relaunching
     if (isSmoke) {
       await runSmokeTest();
       return;
@@ -482,8 +587,15 @@ app.whenReady().then(async () => {
         PRODUCT,
         "The studio could not start:\n\n" +
           msg +
-          "\n\nYour data is kept in:\n" +
-          DATA_ROOT,
+          "\n\n— — —\nFull log: " +
+          LOG_FILE +
+          "\nYour data is kept in:\n" +
+          DATA_ROOT +
+          "\n\nCommon fixes:\n" +
+          "• Start the app normally (double-click) — do NOT right-click Run as administrator.\n" +
+          "• Allow GeminiStoryStudio (and postgres.exe inside it) in Windows Security / antivirus.\n" +
+          "• Close any other GeminiStoryStudio windows, then start it again.\n" +
+          "• If this keeps happening, restart Windows and try again.",
       );
       await shutdown();
       app.exit(1);
@@ -498,4 +610,15 @@ app.on("window-all-closed", async () => {
 
 app.on("before-quit", async () => {
   await shutdown();
+});
+
+process.on("uncaughtException", (e) => {
+  log("uncaught exception:", String((e && e.stack) || e));
+  if (isSmoke) {
+    writeSmokeResult({ ok: false, error: `uncaught: ${String((e && e.message) || e)}` });
+  }
+  shutdown().then(() => app.exit(1));
+});
+process.on("unhandledRejection", (e) => {
+  log("unhandled rejection:", String(e));
 });
